@@ -155,6 +155,28 @@ describe("suggestWeek", () => {
 
     expect(picked.map((r) => r.id).sort()).toEqual(["m1", "m2"]);
   });
+
+  it("caps intense recipes (>=50m) to maxIntense when lighter alternatives exist", () => {
+    const candidates: SuggestCandidate[] = [
+      makeCandidate("heavy1", { prepTime: 25, cookTime: 40, tags: ["winter"], isFavourite: true, dishCategory: "stew" }),
+      makeCandidate("heavy2", { prepTime: 20, cookTime: 45, tags: ["winter"], isFavourite: true, dishCategory: "tart" }),
+      makeCandidate("heavy3", { prepTime: 30, cookTime: 30, tags: ["winter"], isFavourite: true, dishCategory: "roast" }),
+      makeCandidate("quick1", { prepTime: 10, cookTime: 15, tags: ["winter"], dishCategory: "pasta" }),
+      makeCandidate("quick2", { prepTime: 10, cookTime: 20, tags: ["winter"], dishCategory: "soup" }),
+      makeCandidate("quick3", { prepTime: 15, cookTime: 10, tags: ["winter"], dishCategory: "salad" }),
+    ];
+
+    const picked = suggestWeek(candidates, {
+      weekStart: WEEK_START,
+      count: 4,
+      maxIntense: 1,
+      rng: ZERO_RNG,
+    });
+
+    const intenseCount = picked.filter((r) => (r.prepTime ?? 0) + (r.cookTime ?? 0) >= 50).length;
+    expect(picked).toHaveLength(4);
+    expect(intenseCount).toBeLessThanOrEqual(1);
+  });
 });
 
 describe("suggestReplacement", () => {

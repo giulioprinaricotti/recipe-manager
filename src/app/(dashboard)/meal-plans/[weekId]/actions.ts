@@ -240,6 +240,8 @@ async function loadSuggestionContext(userId: string) {
       title: r.title,
       tags: r.tags,
       ingredients: ingredientNames,
+      prepTime: r.prepTime,
+      cookTime: r.cookTime,
       proteinType,
       dishCategory: r.dishCategory,
       lastCooked,
@@ -268,6 +270,7 @@ export async function suggestWeekAction(
   options?: {
     count?: number;
     maxMeat?: number | null;
+    maxIntense?: number | null;
     excludeIds?: string[];
   }
 ): Promise<
@@ -284,11 +287,13 @@ export async function suggestWeekAction(
 
   const count = Math.min(Math.max(options?.count ?? 4, 1), 7);
   const maxMeat = options?.maxMeat === undefined ? 1 : options.maxMeat;
+  const maxIntense = options?.maxIntense === undefined ? 1 : options.maxIntense;
 
   const chosen = suggestWeek(candidates, {
     weekStart,
     count,
     maxMeat,
+    maxIntense,
     excludeIds: options?.excludeIds,
   });
 
@@ -306,6 +311,7 @@ export async function swapSuggestedRecipeAction(
     pinnedIds: string[];
     excludeIds: string[];
     maxMeat?: number | null;
+    maxIntense?: number | null;
   }
 ): Promise<{ recipe: SuggestedRecipeDTO | null } | { error: string }> {
   const session = await auth();
@@ -324,6 +330,7 @@ export async function swapSuggestedRecipeAction(
     pinned,
     excludeIds: params.excludeIds,
     maxMeat: params.maxMeat === undefined ? 1 : params.maxMeat,
+    maxIntense: params.maxIntense === undefined ? 1 : params.maxIntense,
   });
 
   return {

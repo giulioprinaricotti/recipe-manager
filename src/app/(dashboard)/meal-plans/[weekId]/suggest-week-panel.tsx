@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   CalendarClockIcon,
   CheckIcon,
+  FlameIcon,
   RefreshCwIcon,
   ShuffleIcon,
   SparklesIcon,
@@ -19,6 +20,12 @@ import {
 } from "@/components/ui/card";
 import { TagBadge } from "@/components/tag-badge";
 import type { ProteinType } from "@/lib/recipe-enrichment";
+import {
+  formatTotalMinutes,
+  getRecipeTotalMinutes,
+  isIntenseRecipe,
+  summarizeWeekEffort,
+} from "@/lib/recipe-effort";
 import { cn } from "@/lib/utils";
 import {
   confirmSuggestedWeekAction,
@@ -39,6 +46,7 @@ export function SuggestWeekPanel({
   initialCount = 4,
   excludeIds = [],
   existingMeatCount = 0,
+  existingIntenseCount = 0,
   autoStart = false,
   onCancel,
 }: {
@@ -46,6 +54,7 @@ export function SuggestWeekPanel({
   initialCount?: number;
   excludeIds?: string[];
   existingMeatCount?: number;
+  existingIntenseCount?: number;
   autoStart?: boolean;
   onCancel?: () => void;
 }) {
@@ -64,6 +73,7 @@ export function SuggestWeekPanel({
 
   const effectiveMaxMeat =
     maxMeat === null ? null : Math.max(0, maxMeat - existingMeatCount);
+  const effectiveMaxIntense = Math.max(0, 1 - existingIntenseCount);
 
   function runSuggest(excludePrevious = false) {
     setError(null);
@@ -73,6 +83,7 @@ export function SuggestWeekPanel({
       const result = await suggestWeekAction(weekId, {
         count,
         maxMeat: effectiveMaxMeat,
+        maxIntense: effectiveMaxIntense,
         excludeIds: allExcluded,
       });
 
@@ -87,6 +98,7 @@ export function SuggestWeekPanel({
           const retry = await suggestWeekAction(weekId, {
             count,
             maxMeat: effectiveMaxMeat,
+            maxIntense: effectiveMaxIntense,
             excludeIds,
           });
           if ("recipes" in retry && retry.recipes.length > 0) {
@@ -119,6 +131,7 @@ export function SuggestWeekPanel({
         pinnedIds,
         excludeIds: excludeAll,
         maxMeat: effectiveMaxMeat,
+        maxIntense: effectiveMaxIntense,
       });
 
       // If we cycled through every recipe in the catalog, reset seenIds to just the current draft + planned.
@@ -127,6 +140,7 @@ export function SuggestWeekPanel({
           pinnedIds,
           excludeIds: Array.from(new Set([...excludeIds, ...draft.map((r) => r.id)])),
           maxMeat: effectiveMaxMeat,
+          maxIntense: effectiveMaxIntense,
         });
       }
 
@@ -255,16 +269,24 @@ export function SuggestWeekPanel({
     );
   }
 
+  const draftEffort = summarizeWeekEffort(draft);
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-4 py-3">
         <div>
           <p className="text-sm font-medium">
             Suggested draft ({draft.length} recipes
+            {draftEffort.timedCount > 0
+              ? ` · ${formatTotalMinutes(draftEffort.totalMinutes)}`
+              : ""}
+            {draftEffort.intenseCount > 0
+              ? ` · ${draftEffort.intenseCount} intense`
+              : ""}
             {maxMeat === 1
-              ? ", max 1 meat"
+              ? " · max 1 meat"
               : maxMeat === 0
-                ? ", meat-free"
+                ? " · meat-free"
                 : ""}
             )
           </p>
@@ -344,9 +366,15 @@ export function SuggestWeekPanel({
                   )}
                 </CardHeader>
                 <CardContent className="pt-0">
-                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                    {recipe.prepTime && <span>Prep: {recipe.prepTime}min</span>}
-                    {recipe.cookTime && <span>Cook: {recipe.cookTime}min</span>}
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                    {recipe.prepTime !== null && <span>Prep: {recipe.prepTime}m</span>}
+                    {recipe.cookTime !== null && <span>Cook: {recipe.cookTime}m</span>}
+                    {isIntenseRecipe(recipe) && (
+                      <span className="inline-flex items-center gap-0.5 text-amber-700 font-medium">
+                        <FlameIcon className="size-3" />
+                        Intense ({formatTotalMinutes(getRecipeTotalMinutes(recipe) ?? 0)})
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground mt-2">
                     <CalendarClockIcon className="size-3.5 shrink-0" />

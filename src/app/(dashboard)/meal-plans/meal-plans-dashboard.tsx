@@ -7,6 +7,8 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  ClockIcon,
+  FlameIcon,
   PlusIcon,
   SparklesIcon,
   XIcon,
@@ -14,6 +16,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { ProteinType } from "@/lib/recipe-enrichment";
+import {
+  formatTotalMinutes,
+  getRecipeTotalMinutes,
+  isIntenseRecipe,
+  summarizeWeekEffort,
+} from "@/lib/recipe-effort";
 import type { CachedShoppingEntry } from "@/lib/ai-shopping-list-types";
 import type {
   OverdueIngredient,
@@ -100,6 +108,8 @@ export function MealPlansDashboard({
   const [removingKey, setRemovingKey] = useState<string | null>(null);
   const [, startTransition] = useTransition();
 
+  const thisEffort = summarizeWeekEffort(thisWeek.recipes);
+  const nextEffort = summarizeWeekEffort(nextWeek.recipes);
   const nextMeatCount = nextWeek.recipes.filter(
     (r) => r.proteinType === "meat"
   ).length;
@@ -194,6 +204,14 @@ export function MealPlansDashboard({
                   <CardTitle className="text-base mt-0.5">
                     {thisWeek.shortRange}
                   </CardTitle>
+                  {thisEffort.timedCount > 0 && (
+                    <div className="mt-1.5">
+                      <EffortBadge
+                        totalMinutes={thisEffort.totalMinutes}
+                        intenseCount={thisEffort.intenseCount}
+                      />
+                    </div>
+                  )}
                 </div>
                 <Link
                   href={`/meal-plans/${thisWeek.weekId}`}
@@ -249,7 +267,15 @@ export function MealPlansDashboard({
                     {nextWeek.shortRange}
                   </CardTitle>
                 </div>
-                <MeatCounterBadge count={nextMeatCount} />
+                <div className="flex flex-col items-end gap-1">
+                  <MeatCounterBadge count={nextMeatCount} />
+                  {nextEffort.timedCount > 0 && (
+                    <EffortBadge
+                      totalMinutes={nextEffort.totalMinutes}
+                      intenseCount={nextEffort.intenseCount}
+                    />
+                  )}
+                </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 pt-2">
                 {nextWeek.recipes.length > 0 && (
@@ -408,6 +434,12 @@ export function MealPlansDashboard({
                   ({thisWeek.recipes.length}{" "}
                   {thisWeek.recipes.length === 1 ? "meal" : "meals"})
                 </span>
+                {thisEffort.timedCount > 0 && (
+                  <EffortBadge
+                    totalMinutes={thisEffort.totalMinutes}
+                    intenseCount={thisEffort.intenseCount}
+                  />
+                )}
               </div>
               <div className="flex items-center gap-2">
                 {thisWeek.recipes.length > 0 && (
@@ -445,8 +477,8 @@ export function MealPlansDashboard({
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
                 {thisWeek.recipes.map((recipe) => {
                   const badge = PROTEIN_BADGE[recipe.proteinType];
-                  const totalTime =
-                    (recipe.prepTime ?? 0) + (recipe.cookTime ?? 0);
+                  const totalTime = getRecipeTotalMinutes(recipe);
+                  const intense = isIntenseRecipe(recipe);
                   return (
                     <div
                       key={recipe.id}
@@ -474,9 +506,17 @@ export function MealPlansDashboard({
                               >
                                 {badge.label}
                               </span>
-                              {totalTime > 0 && (
-                                <span className="text-[10px] text-muted-foreground">
-                                  {totalTime}m
+                              {totalTime !== null && totalTime > 0 && (
+                                <span
+                                  className={cn(
+                                    "inline-flex items-center gap-0.5 text-[10px]",
+                                    intense
+                                      ? "text-amber-700 font-medium"
+                                      : "text-muted-foreground"
+                                  )}
+                                >
+                                  {intense && <FlameIcon className="size-2.5" />}
+                                  {formatTotalMinutes(totalTime)}
                                 </span>
                               )}
                             </div>
@@ -518,6 +558,12 @@ export function MealPlansDashboard({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <MeatCounterBadge count={nextMeatCount} />
+                {nextEffort.timedCount > 0 && (
+                  <EffortBadge
+                    totalMinutes={nextEffort.totalMinutes}
+                    intenseCount={nextEffort.intenseCount}
+                  />
+                )}
                 {nextWeek.recipes.length > 0 && remainingSlots > 0 && (
                   <Button
                     variant="outline"
@@ -584,6 +630,7 @@ export function MealPlansDashboard({
                     initialCount={remainingSlots}
                     excludeIds={nextWeek.recipes.map((r) => r.id)}
                     existingMeatCount={nextMeatCount}
+                    existingIntenseCount={nextEffort.intenseCount}
                     onCancel={() => setShowPartialSuggest(false)}
                   />
                 )}
@@ -707,6 +754,40 @@ export function MealPlansDashboard({
   );
 }
 
+function EffortBadge({
+  totalMinutes,
+  intenseCount,
+}: {
+  totalMinutes: number;
+  intenseCount: number;
+}) {
+  const tone =
+    intenseCount > 2
+      ? "bg-rose-100 text-rose-800"
+      : intenseCount === 2
+        ? "bg-amber-100 text-amber-800"
+        : "bg-muted text-muted-foreground";
+
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium",
+        tone
+      )}
+      title="Total prep + cook time across planned meals. Intense = 50m+ total or 30m+ prep."
+    >
+      <ClockIcon className="size-3" />
+      <span>{formatTotalMinutes(totalMinutes)}</span>
+      {intenseCount > 0 && (
+        <>
+          <span>·</span>
+          <span>{intenseCount} intense</span>
+        </>
+      )}
+    </span>
+  );
+}
+
 function MeatCounterBadge({ count }: { count: number }) {
   const overCap = count > 1;
   return (
@@ -758,7 +839,8 @@ function CompactDishRow({
   onRemove: () => void;
 }) {
   const badge = PROTEIN_BADGE[recipe.proteinType];
-  const totalTime = (recipe.prepTime ?? 0) + (recipe.cookTime ?? 0);
+  const totalTime = getRecipeTotalMinutes(recipe);
+  const intense = isIntenseRecipe(recipe);
 
   return (
     <div className="flex items-center gap-3 rounded-lg border bg-muted/30 p-2.5 hover:bg-muted/50 transition-colors">
@@ -778,9 +860,18 @@ function CompactDishRow({
             >
               {badge.label}
             </span>
-            {totalTime > 0 && (
-              <span className="text-[11px] text-muted-foreground">
-                {totalTime} min
+            {totalTime !== null && totalTime > 0 && (
+              <span
+                className={cn(
+                  "inline-flex items-center gap-0.5 text-[11px]",
+                  intense
+                    ? "text-amber-700 font-medium"
+                    : "text-muted-foreground"
+                )}
+              >
+                {intense && <FlameIcon className="size-3" />}
+                {formatTotalMinutes(totalTime)}
+                {intense && " · intense"}
               </span>
             )}
           </div>

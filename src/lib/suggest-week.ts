@@ -12,12 +12,15 @@ import {
   type DishCategory,
   type ProteinType,
 } from "./recipe-enrichment";
+import { isIntenseRecipe } from "./recipe-effort";
 
 export interface SuggestCandidate {
   id: string;
   title: string;
   tags: string[];
   ingredients: string[];
+  prepTime?: number | null;
+  cookTime?: number | null;
   proteinType?: string | null;
   dishCategory?: string | null;
   lastCooked: Date | null;
@@ -31,6 +34,8 @@ export interface SuggestWeekOptions {
   count?: number;
   /** Maximum recipes classified as `meat`. Pass `null` for no cap. Default: 1. */
   maxMeat?: number | null;
+  /** Maximum intense recipes (>=50m total or >=30m prep). Pass `null` for no cap. Default: 1. */
+  maxIntense?: number | null;
   /** Weeks during which a cooked recipe is avoided unless catalog is small. Default: 3. */
   cooldownWeeks?: number;
   /** Recipe IDs to exclude (e.g. rejected or already shown in another slot). */
@@ -46,6 +51,7 @@ export interface SuggestReplacementOptions {
   /** Recipe IDs not allowed as replacement (e.g. pinned + current + already skipped). */
   excludeIds?: string[];
   maxMeat?: number | null;
+  maxIntense?: number | null;
   cooldownWeeks?: number;
   rng?: () => number;
 }
@@ -149,6 +155,7 @@ interface ScoredCandidate {
   candidate: SuggestCandidate;
   protein: ProteinType;
   dishCategory: DishCategory;
+  intense: boolean;
   withinCooldown: boolean;
   nonMain: boolean;
   score: number;
@@ -159,21 +166,30 @@ function pickBestCandidate(
   usedIds: Set<string>,
   usedDishCategories: Set<DishCategory>,
   meatCount: number,
-  maxMeat: number | null
+  maxMeat: number | null,
+  intenseCount: number,
+  maxIntense: number | null
 ): ScoredCandidate | null {
   const remaining = pool.filter((s) => !usedIds.has(s.id));
   if (remaining.length === 0) return null;
 
   const respectsMeat = (s: ScoredCandidate) =>
     maxMeat === null || s.protein !== "meat" || meatCount < maxMeat;
+  const respectsIntense = (s: ScoredCandidate) =>
+    maxIntense === null || !s.intense || intenseCount < maxIntense;
+  const respectsSoftIntense = (s: ScoredCandidate) =>
+    maxIntense === null || !s.intense || intenseCount < Math.max(maxIntense, 2);
   const distinctDish = (s: ScoredCandidate) =>
     s.dishCategory === "other" || !usedDishCategories.has(s.dishCategory);
 
-  // Tiered filtering: prefer main dishes outside cooldown, respecting meat cap
-  // and dish diversity; relax constraints progressively only when catalog is small.
+  // Tiered filtering: prefer main dishes outside cooldown, respecting meat cap,
+  // intense-effort cap (1, relaxing softly to 2), and dish diversity.
   const tiers: Array<(s: ScoredCandidate) => boolean> = [
-    (s) => !s.nonMain && !s.withinCooldown && respectsMeat(s) && distinctDish(s),
-    (s) => !s.nonMain && !s.withinCooldown && respectsMeat(s),
+    (s) => !s.nonMain && !s.withinCooldown && respectsMeat(s) && respectsIntense(s) && distinctDish(s),
+    (s) => !s.nonMain && !s.withinCooldown && respectsMeat(s) && respectsIntense(s),
+    (s) => !s.nonMain && !s.withinCooldown && respectsMeat(s) && respectsSoftIntense(s) && distinctDish(s),
+    (s) => !s.nonMain && respectsMeat(s) && respectsIntense(s) && distinctDish(s),
+    (s) => !s.nonMain && respectsMeat(s) && respectsSoftIntense(s),
     (s) => !s.nonMain && respectsMeat(s) && distinctDish(s),
     (s) => !s.nonMain && respectsMeat(s),
     (s) => respectsMeat(s) && distinctDish(s),
@@ -198,8 +214,8 @@ function pickBestCandidate(
  * Propose a balanced week of recipes deterministically (zero AI, zero DB).
  *
  * Balances recency (least recently cooked / never cooked), seasonality,
- * favourites, max-meat cap (default 1), and dish-category variety. Relaxes
- * cooldown before dropping below the requested count.
+ * favourites, max-meat cap (default 1), max-intense cap (default 1, relaxing
+ * softly to 2), and dish-category variety.
  */
 export function suggestWeek(
   candidates: SuggestCandidate[],
@@ -209,6 +225,7 @@ export function suggestWeek(
   if (count === 0 || candidates.length === 0) return [];
 
   const maxMeat = options.maxMeat === undefined ? 1 : options.maxMeat;
+  const maxIntense = options.maxIntense === undefined ? 1 : options.maxIntense;
   const cooldownWeeks = options.cooldownWeeks ?? 3;
   const rng = options.rng ?? Math.random;
   const excluded = new Set(options.excludeIds ?? []);
@@ -221,6 +238,7 @@ export function suggestWeek(
       id: candidate.id,
       protein: resolveProtein(candidate),
       dishCategory: resolveDishCategory(candidate),
+      intense: isIntenseRecipe(candidate),
       withinCooldown: isWithinCooldown(
         candidate.lastCooked,
         options.weekStart,
@@ -240,6 +258,7 @@ export function suggestWeek(
   const usedIds = new Set<string>();
   const usedDishCategories = new Set<DishCategory>();
   let meatCount = 0;
+  let intenseCount = 0;
 
   while (picked.length < count) {
     const next = pickBestCandidate(
@@ -247,7 +266,9 @@ export function suggestWeek(
       usedIds,
       usedDishCategories,
       meatCount,
-      maxMeat
+      maxMeat,
+      intenseCount,
+      maxIntense
     );
     if (!next) break;
 
@@ -259,6 +280,9 @@ export function suggestWeek(
     if (next.protein === "meat") {
       meatCount += 1;
     }
+    if (next.intense) {
+      intenseCount += 1;
+    }
   }
 
   return picked;
@@ -266,13 +290,14 @@ export function suggestWeek(
 
 /**
  * Pick a single replacement recipe for one slot in a draft week, respecting
- * the meat cap and dish diversity of the recipes already kept in the other slots.
+ * the meat cap, intense cap, and dish diversity of the pinned recipes.
  */
 export function suggestReplacement(
   candidates: SuggestCandidate[],
   options: SuggestReplacementOptions
 ): SuggestCandidate | null {
   const maxMeat = options.maxMeat === undefined ? 1 : options.maxMeat;
+  const maxIntense = options.maxIntense === undefined ? 1 : options.maxIntense;
   const cooldownWeeks = options.cooldownWeeks ?? 3;
   const rng = options.rng ?? Math.random;
   const targetSeason = getSeasonForDate(options.weekStart);
@@ -284,10 +309,12 @@ export function suggestReplacement(
 
   const usedDishCategories = new Set<DishCategory>();
   let meatCount = 0;
+  let intenseCount = 0;
   for (const p of options.pinned) {
     const dish = resolveDishCategory(p);
     if (dish !== "other") usedDishCategories.add(dish);
     if (resolveProtein(p) === "meat") meatCount += 1;
+    if (isIntenseRecipe(p)) intenseCount += 1;
   }
 
   const scored: ScoredCandidate[] = candidates
@@ -297,6 +324,7 @@ export function suggestReplacement(
       id: candidate.id,
       protein: resolveProtein(candidate),
       dishCategory: resolveDishCategory(candidate),
+      intense: isIntenseRecipe(candidate),
       withinCooldown: isWithinCooldown(
         candidate.lastCooked,
         options.weekStart,
@@ -317,7 +345,9 @@ export function suggestReplacement(
     new Set<string>(),
     usedDishCategories,
     meatCount,
-    maxMeat
+    maxMeat,
+    intenseCount,
+    maxIntense
   );
   return next?.candidate ?? null;
 }

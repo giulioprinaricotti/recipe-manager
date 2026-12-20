@@ -11,6 +11,12 @@ import {
 } from "@/components/ui/card";
 import { TagBadge } from "@/components/tag-badge";
 import { getFreshCachedEntries } from "@/lib/ai-shopping-list-db";
+import {
+  formatTotalMinutes,
+  isIntenseRecipe,
+  summarizeWeekEffort,
+} from "@/lib/recipe-effort";
+import { cn } from "@/lib/utils";
 import { AddRecipeDialog } from "./add-recipe-dialog";
 import { RemoveRecipeButton } from "./remove-recipe-button";
 import { ShareWeekToBringButton } from "./share-week-to-bring-button";
@@ -58,6 +64,7 @@ export default async function MealPlanWeekPage({
   });
 
   const recipes = mealPlan?.items.map((i) => i.recipe) ?? [];
+  const effort = summarizeWeekEffort(recipes);
   const rawIngredients = recipes.flatMap((r) => r.ingredients);
   const initialCachedEntries = mealPlan
     ? getFreshCachedEntries(
@@ -78,10 +85,29 @@ export default async function MealPlanWeekPage({
         </Link>
       </div>
 
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-semibold">
-          {formatWeekLabel(weekStart)}
-        </h1>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div>
+          <h1 className="text-2xl font-semibold">
+            {formatWeekLabel(weekStart)}
+          </h1>
+          {effort.timedCount > 0 && (
+            <div className="flex items-center gap-2 mt-1">
+              <span
+                className={cn(
+                  "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
+                  effort.intenseCount > 2
+                    ? "bg-rose-100 text-rose-800"
+                    : effort.intenseCount === 2
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-muted text-muted-foreground"
+                )}
+              >
+                Total: {formatTotalMinutes(effort.totalMinutes)}
+                {effort.intenseCount > 0 && ` · ${effort.intenseCount} intense`}
+              </span>
+            </div>
+          )}
+        </div>
         <div className="flex gap-2">
           {recipes.length > 0 && (
             <ShareWeekToBringButton
@@ -119,15 +145,20 @@ export default async function MealPlanWeekPage({
                     )}
                   </CardHeader>
                   <CardContent>
-                    <div className="flex gap-4 text-sm text-muted-foreground">
-                      {recipe.prepTime && (
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+                      {recipe.prepTime !== null && (
                         <span>Prep: {recipe.prepTime}min</span>
                       )}
-                      {recipe.cookTime && (
+                      {recipe.cookTime !== null && (
                         <span>Cook: {recipe.cookTime}min</span>
                       )}
                       {recipe.servings && (
                         <span>Serves: {recipe.servings}</span>
+                      )}
+                      {isIntenseRecipe(recipe) && (
+                        <span className="text-amber-700 font-medium">
+                          Intense
+                        </span>
                       )}
                     </div>
                     {recipe.tags.length > 0 && (
