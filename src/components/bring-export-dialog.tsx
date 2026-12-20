@@ -39,7 +39,7 @@ export function BringExportDialog({
   onCopy?: (text: string) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
-  const [lang, setLang] = useState<BringLanguage>(readStoredLanguage);
+  const [lang, setLang] = useState<BringLanguage>("it");
   const [copied, setCopied] = useState(false);
 
   function selectLang(next: BringLanguage) {
@@ -111,7 +111,7 @@ export function BringExportDialog({
 
         <div className="flex flex-col sm:flex-row gap-2 mt-2">
           <Button asChild className="flex-1">
-            <a href={bringUrl} onClick={() => setOpen(false)}>
+            <a href={bringUrl}>
               <ExternalLinkIcon className="size-4 mr-1.5" />
               Open in Bring!
             </a>
