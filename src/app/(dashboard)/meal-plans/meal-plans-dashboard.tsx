@@ -14,6 +14,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { ProteinType } from "@/lib/recipe-enrichment";
+import type {
+  OverdueIngredient,
+  OverdueIngredientRecipe,
+} from "@/lib/star-ingredients";
 import { cn } from "@/lib/utils";
 import {
   addRecipeToMealPlan,
@@ -53,13 +57,6 @@ export interface RecentCookedItem {
   weeksAgoLabel: string;
 }
 
-export interface ForgottenRecipeItem {
-  id: string;
-  title: string;
-  proteinType: ProteinType;
-  lastCookedLabel: string;
-}
-
 const PROTEIN_BADGE: Record<ProteinType, { label: string; className: string }> = {
   meat: { label: "Meat", className: "bg-rose-100 text-rose-800" },
   fish: { label: "Fish", className: "bg-cyan-100 text-cyan-800" },
@@ -76,7 +73,7 @@ export function MealPlansDashboard({
   pastWeeks,
   futureWeeks,
   recentlyCooked,
-  forgottenRecipes,
+  overdueIngredients,
   currentSeasonLabel,
 }: {
   userId: string;
@@ -85,12 +82,15 @@ export function MealPlansDashboard({
   pastWeeks: WeekSummary[];
   futureWeeks: WeekSummary[];
   recentlyCooked: RecentCookedItem[];
-  forgottenRecipes: ForgottenRecipeItem[];
+  overdueIngredients: OverdueIngredient[];
   currentSeasonLabel: string;
 }) {
   const [mobileTab, setMobileTab] = useState<"this" | "next" | "history">(
     "this"
   );
+  const [selectedIngredientSlug, setSelectedIngredientSlug] = useState<
+    string | null
+  >(() => overdueIngredients[0]?.slug ?? null);
   const [showPastArchive, setShowPastArchive] = useState(false);
   const [showPartialSuggest, setShowPartialSuggest] = useState(false);
   const [addingId, setAddingId] = useState<string | null>(null);
@@ -326,31 +326,30 @@ export function MealPlansDashboard({
         {/* Mobile Rotation Helpers (visible under This Week & Next Week) */}
         {mobileTab !== "history" && (
           <div className="space-y-4">
-            {forgottenRecipes.length > 0 && (
+            {overdueIngredients.length > 0 && (
               <Card>
                 <CardHeader className="pb-2">
                   <div className="flex items-center justify-between gap-2">
                     <CardTitle className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      Not cooked in a while · {currentSeasonLabel}
+                      Ingredients you haven&apos;t used · {currentSeasonLabel}
                     </CardTitle>
                     <Link
                       href="/recipes?sort=least-recent"
                       className="text-xs text-muted-foreground hover:text-foreground"
                     >
-                      See all ›
+                      All recipes ›
                     </Link>
                   </div>
                 </CardHeader>
-                <CardContent className="pt-0 space-y-2">
-                  {forgottenRecipes.slice(0, 4).map((recipe) => (
-                    <ForgottenRow
-                      key={recipe.id}
-                      recipe={recipe}
-                      added={nextWeekRecipeIds.has(recipe.id)}
-                      adding={addingId === recipe.id}
-                      onAdd={() => handleQuickAddToNext(recipe.id)}
-                    />
-                  ))}
+                <CardContent className="pt-0">
+                  <OverdueIngredientsPanel
+                    ingredients={overdueIngredients}
+                    selectedSlug={selectedIngredientSlug}
+                    onSelect={setSelectedIngredientSlug}
+                    nextWeekRecipeIds={nextWeekRecipeIds}
+                    addingId={addingId}
+                    onAddToNext={handleQuickAddToNext}
+                  />
                 </CardContent>
               </Card>
             )}
@@ -636,24 +635,22 @@ export function MealPlansDashboard({
 
               <div>
                 <h3 className="text-sm font-medium mb-2.5">
-                  Not cooked in a while · {currentSeasonLabel}
+                  Ingredients you haven&apos;t used · {currentSeasonLabel}
                 </h3>
-                {forgottenRecipes.length === 0 ? (
+                {overdueIngredients.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    You&apos;ve been rotating through everything recently!
+                    You&apos;ve been rotating through all your seasonal
+                    ingredients!
                   </p>
                 ) : (
-                  <div className="space-y-2">
-                    {forgottenRecipes.map((recipe) => (
-                      <ForgottenRow
-                        key={recipe.id}
-                        recipe={recipe}
-                        added={nextWeekRecipeIds.has(recipe.id)}
-                        adding={addingId === recipe.id}
-                        onAdd={() => handleQuickAddToNext(recipe.id)}
-                      />
-                    ))}
-                  </div>
+                  <OverdueIngredientsPanel
+                    ingredients={overdueIngredients}
+                    selectedSlug={selectedIngredientSlug}
+                    onSelect={setSelectedIngredientSlug}
+                    nextWeekRecipeIds={nextWeekRecipeIds}
+                    addingId={addingId}
+                    onAddToNext={handleQuickAddToNext}
+                  />
                 )}
               </div>
             </div>
@@ -796,13 +793,90 @@ function CompactDishRow({
   );
 }
 
-function ForgottenRow({
+function OverdueIngredientsPanel({
+  ingredients,
+  selectedSlug,
+  onSelect,
+  nextWeekRecipeIds,
+  addingId,
+  onAddToNext,
+}: {
+  ingredients: OverdueIngredient[];
+  selectedSlug: string | null;
+  onSelect: (slug: string) => void;
+  nextWeekRecipeIds: Set<string>;
+  addingId: string | null;
+  onAddToNext: (recipeId: string) => void;
+}) {
+  const active =
+    ingredients.find((i) => i.slug === selectedSlug) ?? ingredients[0];
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-1.5">
+        {ingredients.map((ing) => {
+          const isActive = active?.slug === ing.slug;
+          return (
+            <button
+              key={ing.slug}
+              type="button"
+              onClick={() => onSelect(ing.slug)}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
+                isActive
+                  ? "bg-primary text-primary-foreground border-primary"
+                  : "bg-muted/40 text-foreground border-border hover:border-foreground"
+              )}
+            >
+              <span>{ing.label}</span>
+              <span
+                className={cn(
+                  "text-[11px]",
+                  isActive
+                    ? "text-primary-foreground/80"
+                    : "text-muted-foreground"
+                )}
+              >
+                {ing.lastCookedShort}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {active && (
+        <div className="space-y-2">
+          {active.recipes.map((recipe) => (
+            <OverdueRecipeRow
+              key={recipe.id}
+              recipe={recipe}
+              added={nextWeekRecipeIds.has(recipe.id)}
+              adding={addingId === recipe.id}
+              onAdd={() => onAddToNext(recipe.id)}
+            />
+          ))}
+          {active.totalRecipeCount > active.recipes.length && (
+            <Link
+              href={`/recipes?q=${encodeURIComponent(active.searchQuery)}`}
+              className="inline-block text-xs text-muted-foreground hover:text-foreground pt-0.5"
+            >
+              See all {active.totalRecipeCount} recipes with{" "}
+              {active.label.toLowerCase()} ›
+            </Link>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function OverdueRecipeRow({
   recipe,
   added,
   adding,
   onAdd,
 }: {
-  recipe: ForgottenRecipeItem;
+  recipe: OverdueIngredientRecipe;
   added: boolean;
   adding: boolean;
   onAdd: () => void;

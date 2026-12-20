@@ -6,22 +6,17 @@ import {
   toWeekId,
   formatWeekLabel,
 } from "@/lib/weeks";
-import {
-  formatLastCooked,
-  getSeasonForDate,
-  selectForgottenSeasonalRecipes,
-  weeksSince,
-} from "@/lib/meal-history";
+import { getSeasonForDate, weeksSince } from "@/lib/meal-history";
 import { getLastCookedMapForUser } from "@/lib/meal-history-db";
 import {
   inferProteinTypeHeuristic,
   isProteinType,
   type ProteinType,
 } from "@/lib/recipe-enrichment";
+import { computeOverdueIngredients } from "@/lib/star-ingredients";
 import { getTag } from "@/lib/tags";
 import {
   MealPlansDashboard,
-  type ForgottenRecipeItem,
   type PlannedRecipeItem,
   type RecentCookedItem,
   type WeekSummary,
@@ -86,6 +81,7 @@ export default async function MealPlansPage() {
         title: true,
         tags: true,
         proteinType: true,
+        searchIndex: true,
         ingredients: { select: { name: true } },
       },
     }),
@@ -140,13 +136,14 @@ export default async function MealPlansPage() {
     .filter((w) => w.getTime() > nextWeekStart.getTime())
     .map(toWeekSummary);
 
-  // Recipes cooked in the previous 1–3 weeks (excluding this week itself so it
-  // serves as memory of what not to repeat).
+  // Recipes cooked in the previous 1–3 weeks (memory of what not to repeat).
   const seenRecent = new Set<string>();
   const recentlyCooked: RecentCookedItem[] = [];
   for (const week of pastWeeks.slice(0, 3)) {
     const weekStartDate = weeks.find((w) => toWeekId(w) === week.weekId);
-    const wAgo = weekStartDate ? weeksSince(weekStartDate, currentWeekStart) : null;
+    const wAgo = weekStartDate
+      ? weeksSince(weekStartDate, currentWeekStart)
+      : null;
     const label = wAgo === 1 ? "1w ago" : wAgo ? `${wAgo}w ago` : week.shortRange;
     for (const recipe of week.recipes) {
       if (seenRecent.has(recipe.id)) continue;
@@ -161,40 +158,31 @@ export default async function MealPlansPage() {
 
   const nextSeason = getSeasonForDate(nextWeekStart);
   const currentSeasonLabel = getTag(nextSeason)?.label ?? nextSeason;
-  const activeWeekIds = new Set([
-    ...thisWeek.recipes.map((r) => r.id),
-    ...nextWeek.recipes.map((r) => r.id),
-  ]);
 
-  const forgottenCandidates = userRecipes.map((r) => ({
-    id: r.id,
-    title: r.title,
-    tags: r.tags,
-    proteinType: isProteinType(r.proteinType)
-      ? r.proteinType
-      : inferProteinTypeHeuristic(
-          r.tags,
-          r.ingredients.map((i) => i.name),
-          r.title
-        ),
-    lastCooked: lastCookedMap.get(r.id) ?? null,
-  }));
-
-  const forgottenRecipes: ForgottenRecipeItem[] = selectForgottenSeasonalRecipes(
-    forgottenCandidates,
+  const overdueIngredients = computeOverdueIngredients(
+    userRecipes.map((r) => {
+      const ingredientNames = r.ingredients.map((i) => i.name);
+      return {
+        id: r.id,
+        title: r.title,
+        tags: r.tags,
+        ingredients: ingredientNames,
+        searchIndex: r.searchIndex,
+        proteinType: isProteinType(r.proteinType)
+          ? r.proteinType
+          : inferProteinTypeHeuristic(r.tags, ingredientNames, r.title),
+        lastCooked: lastCookedMap.get(r.id) ?? null,
+      };
+    }),
     {
       targetSeason: nextSeason,
       referenceWeekStart: currentWeekStart,
-      excludeIds: activeWeekIds,
-      minWeeksAgo: 4,
-      limit: 5,
+      today,
+      plannedNextWeekIds: nextWeek.recipes.map((r) => r.id),
+      minWeeksAgo: 3,
+      limit: 8,
     }
-  ).map((r) => ({
-    id: r.id,
-    title: r.title,
-    proteinType: r.proteinType,
-    lastCookedLabel: formatLastCooked(r.lastCooked, today),
-  }));
+  );
 
   return (
     <MealPlansDashboard
@@ -204,7 +192,7 @@ export default async function MealPlansPage() {
       pastWeeks={pastWeeks}
       futureWeeks={futureWeeks}
       recentlyCooked={recentlyCooked}
-      forgottenRecipes={forgottenRecipes}
+      overdueIngredients={overdueIngredients}
       currentSeasonLabel={currentSeasonLabel}
     />
   );
