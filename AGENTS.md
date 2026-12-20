@@ -40,9 +40,12 @@ Prisma 7 on Supabase Postgres (`@prisma/adapter-pg`), next-auth credentials (JWT
   `dueforchette`): read it first with the Linear connector, both the "Per Giulio" and
   "Per l'agente" sections, and check its blockers are done. With no issue, the brief is
   the task as written at the start of the chat. A new task means a new chat, not a longer one.
-- **Linear stays short.** When the task is done, set the issue to Done and leave one short
-  comment: what the person can now do, plus 2-4 technical decisions. Full sentences, no
-  file lists; the detail lives in the commit.
+- **Linear stays short and accurate.** Keep project status aligned with the work: set a
+  Linear project to **Discovery** while analyzing/designing and to **In Progress** as soon
+  as implementation starts (and **Completed** once all its issues are done). Organize
+  project issues into clear **milestones** so progress is visible at a glance. When an
+  issue is done, set it to Done and leave one short comment: what the person can now do,
+  plus 2-4 technical decisions. Full sentences, no file lists; the detail lives in the commit.
 - **Docs by index, then by part.** Read this file, then only the `docs/` part the task
   touches. Never read a whole file above 200 lines: `grep -n`, then `sed -n` around the hit.
 - **One test run, filtered.** Run the tests once and filter the output with `grep`
