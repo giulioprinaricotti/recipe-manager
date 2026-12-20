@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { aggregateIngredients, normalizeName } from "./ingredient-aggregator";
+import {
+  aggregateIngredients,
+  cleanIngredientName,
+  normalizeName,
+} from "./ingredient-aggregator";
 
 describe("normalizeName — KEY pipeline (lowercase, strip, singularize head)", () => {
   it("lowercases and trims", () => {
@@ -117,14 +121,87 @@ describe("aggregateIngredients — numeric merging", () => {
     expect(out[0].quantity).toBe("300");
   });
 
-  it("does NOT merge mixed numeric / non-numeric groups", () => {
+  it("merges mixed numeric / non-numeric entries (FEN-33)", () => {
     const items = [
       { name: "sale", quantity: "5", unit: "g" },
       { name: "sale", quantity: "q.b.", unit: null },
     ];
     const out = aggregateIngredients(items);
-    // Different unit keys (g vs ""), so they stay separate either way.
-    expect(out).toHaveLength(2);
+    expect(out).toHaveLength(1);
+    expect(out[0].quantity).toBe("5");
+    expect(out[0].unit).toBe("g");
+  });
+
+  it("merges bare 'panna' with '284 ml panna' (FEN-33)", () => {
+    const items = [
+      { name: "panna", quantity: null, unit: null },
+      { name: "panna", quantity: "284", unit: "ml" },
+    ];
+    const out = aggregateIngredients(items);
+    expect(out).toHaveLength(1);
+    expect(out[0].quantity).toBe("284");
+    expect(out[0].unit).toBe("ml");
+  });
+
+  it("unifies count units (Unit, pezzo(i), pz) and sums quantities (FEN-33)", () => {
+    const onions = aggregateIngredients([
+      { name: "cipolle", quantity: "2", unit: null },
+      { name: "cipolla", quantity: "2", unit: "Unit" },
+    ]);
+    expect(onions).toHaveLength(1);
+    expect(onions[0].quantity).toBe("4");
+    expect(onions[0].unit).toBeNull();
+
+    const beans = aggregateIngredients([
+      { name: "fagioli", quantity: "1", unit: null },
+      { name: "fagioli", quantity: null, unit: "Unit" },
+    ]);
+    expect(beans).toHaveLength(1);
+    expect(beans[0].quantity).toBe("1");
+    expect(beans[0].unit).toBeNull();
+
+    const carrots = aggregateIngredients([
+      { name: "carote", quantity: "3", unit: null },
+      { name: "carota", quantity: "1", unit: "pezzo(i)" },
+    ]);
+    expect(carrots).toHaveLength(1);
+    expect(carrots[0].quantity).toBe("4");
+    expect(carrots[0].unit).toBeNull();
+
+    const eggs = aggregateIngredients([
+      { name: "uova", quantity: "2", unit: null },
+      { name: "uova", quantity: "2", unit: null },
+    ]);
+    expect(eggs).toHaveLength(1);
+    expect(eggs[0].quantity).toBe("4");
+  });
+
+  it("canonicalizes tablespoon/teaspoon variants (FEN-33)", () => {
+    const out = aggregateIngredients([
+      { name: "olio", quantity: "1", unit: "table spoon" },
+      { name: "olio", quantity: "2", unit: "cucchiai" },
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0].quantity).toBe("3");
+    expect(out[0].unit).toBe("tbsp");
+  });
+
+  it("collapses multiple non-numeric entries to one quantity-free row", () => {
+    const out = aggregateIngredients([
+      { name: "sale", quantity: "q.b.", unit: null },
+      { name: "sale", quantity: null, unit: null },
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0].quantity).toBeNull();
+    expect(out[0].unit).toBeNull();
+  });
+
+  it("cleans display names without singularizing (FEN-34)", () => {
+    expect(cleanIngredientName("2 large leeks sliced")).toBe("leeks");
+    expect(cleanIngredientName("spinach (fresh or frozen)")).toBe("spinach");
+    expect(cleanIngredientName("olive oil, plus 1 tbsp extra to serve")).toBe("olive oil");
+    expect(cleanIngredientName("150g/51/2oz cheddar, grated")).toBe("cheddar");
+    expect(cleanIngredientName("gruyère or vegetarian alternative, grated")).toBe("gruyère");
   });
 
   it("does NOT merge when units differ", () => {

@@ -1,12 +1,9 @@
 "use client";
 
+import { useMemo } from "react";
 import { BringExportDialog } from "@/components/bring-export-dialog";
-import { getBringDeeplink, formatIngredientsForBring } from "@/lib/bring";
-import { aggregateIngredients } from "@/lib/ingredient-aggregator";
-import {
-  translateIngredientName,
-  type BringLanguage,
-} from "@/lib/ingredient-translator";
+import { getBringDeeplink } from "@/lib/bring";
+import type { BringLanguage } from "@/lib/ingredient-translator";
 
 interface Ingredient {
   name: string;
@@ -30,26 +27,24 @@ export function ShareWeekToBringButton({
   userId: string;
   recipes: Recipe[];
 }) {
-  function buildBringUrl(lang: BringLanguage): string {
-    const schemaUrl = `${window.location.origin}/api/meal-plans/${weekId}/schema?userId=${userId}&lang=${lang}`;
-    return getBringDeeplink(schemaUrl);
-  }
+  const rawIngredients = useMemo(
+    () => recipes.flatMap((recipe) => recipe.ingredients),
+    [recipes]
+  );
 
-  function buildClipboardText(lang: BringLanguage): string {
-    const translated = recipes.flatMap((recipe) =>
-      recipe.ingredients.map((it) => ({
-        ...it,
-        name: translateIngredientName(it.name, lang),
-      }))
-    );
-    const aggregated = aggregateIngredients(translated);
-    return formatIngredientsForBring(aggregated);
+  function buildBringUrl(lang: BringLanguage, skippedIndices: number[]): string {
+    const params = new URLSearchParams({ userId, lang });
+    if (skippedIndices.length > 0) {
+      params.set("skip", skippedIndices.join(","));
+    }
+    const schemaUrl = `${window.location.origin}/api/meal-plans/${weekId}/schema?${params.toString()}`;
+    return getBringDeeplink(schemaUrl);
   }
 
   return (
     <BringExportDialog
+      rawIngredients={rawIngredients}
       buildBringUrl={buildBringUrl}
-      buildClipboardText={buildClipboardText}
     />
   );
 }

@@ -1,4 +1,4 @@
-interface AggregatableIngredient {
+export interface AggregatableIngredient {
   name: string;
   quantity?: string | null;
   unit?: string | null;
@@ -6,7 +6,24 @@ interface AggregatableIngredient {
   alternativeGroupId?: string | null;
 }
 
+/**
+ * Canonical unit map. Empty string `""` means a dimensionless count unit
+ * (e.g. "2 cipolle" and "2 Unit cipolla" or "1 pezzo(i) Carota" merge cleanly).
+ */
 const UNIT_CANONICAL: Record<string, string> = {
+  // count units -> dimensionless ""
+  unit: "",
+  units: "",
+  pz: "",
+  pezzo: "",
+  pezzi: "",
+  "pezzo(i)": "",
+  pc: "",
+  pcs: "",
+  piece: "",
+  pieces: "",
+  pièce: "",
+  pièces: "",
   // grams
   gr: "g",
   grammo: "g",
@@ -35,18 +52,40 @@ const UNIT_CANONICAL: Record<string, string> = {
   millilitres: "ml",
   milliliter: "ml",
   milliliters: "ml",
+  // tablespoons
+  "table spoon": "tbsp",
+  "table spoons": "tbsp",
+  tablespoon: "tbsp",
+  tablespoons: "tbsp",
+  cucchiaio: "tbsp",
+  cucchiai: "tbsp",
+  "c. à s.": "tbsp",
+  cs: "tbsp",
+  // teaspoons
+  "tea spoon": "tsp",
+  "tea spoons": "tsp",
+  teaspoon: "tsp",
+  teaspoons: "tsp",
+  cucchiaino: "tsp",
+  cucchiaini: "tsp",
+  "c. à c.": "tsp",
+  cc: "tsp",
+  // cloves
+  spicchio: "spicchi",
+  spicchi: "spicchi",
 };
 
 /**
- * IT plural head-word -> singular. Explicit map only — no morphological
- * rules — to avoid false merges ("cipolle rosse" vs "cipolla bianca" stay
- * distinct because only the head-word is normalised, not the qualifier).
+ * Plural head-word -> singular (IT / FR / EN). Explicit map only — no
+ * morphological rules — to avoid false merges ("cipolle rosse" vs
+ * "cipolla bianca" stay distinct because only the head-word is normalised,
+ * not the qualifier).
  *
  * Plural tantum (olive, piselli, fagioli, ceci, lenticchie, spinaci,
- * broccoli, asparagi, pinoli, gamberi, pomodorini): NOT singularised —
- * used as plural in shopping context.
+ * broccoli, asparagi, pinoli, gamberi, pomodorini): NOT singularised.
  */
-const IT_PLURAL_TO_SINGULAR: Record<string, string> = {
+const PLURAL_TO_SINGULAR: Record<string, string> = {
+  // IT
   pomodori: "pomodoro",
   cipolle: "cipolla",
   carote: "carota",
@@ -70,6 +109,7 @@ const IT_PLURAL_TO_SINGULAR: Record<string, string> = {
   cetrioli: "cetriolo",
   ravanelli: "ravanello",
   cipollotti: "cipollotto",
+  finocchi: "finocchio",
   noci: "noce",
   nocciole: "nocciola",
   mandorle: "mandorla",
@@ -84,7 +124,7 @@ const IT_PLURAL_TO_SINGULAR: Record<string, string> = {
   uova: "uovo",
   jalapeños: "jalapeño",
   peperoncini: "peperoncino",
-  // FR plurals
+  // FR
   tomates: "tomate",
   oignons: "oignon",
   carottes: "carotte",
@@ -102,12 +142,13 @@ const IT_PLURAL_TO_SINGULAR: Record<string, string> = {
   concombres: "concombre",
   gousses: "gousse",
   échalotes: "échalote",
+  echalotes: "echalote",
   œufs: "œuf",
   oeufs: "oeuf",
   saucisses: "saucisse",
   amandes: "amande",
   noisettes: "noisette",
-  // EN plurals
+  // EN
   tomatoes: "tomato",
   onions: "onion",
   carrots: "carrot",
@@ -129,11 +170,10 @@ const IT_PLURAL_TO_SINGULAR: Record<string, string> = {
   hazelnuts: "hazelnut",
 };
 
-// Qualifiers that don't change the shopping item — stripped from the KEY
-// so "basilico fresco" merges with plain "basilico". They are NOT removed
-// from the displayed name (which comes from the first member of the group).
+// Shopping-irrelevant prep & size qualifiers stripped when cleaning display
+// names and building aggregation keys.
 const QUALIFIERS_TO_STRIP = new Set<string>([
-  // IT
+  // IT prep
   "fresco", "fresca", "freschi", "fresche",
   "secco", "secca", "secchi", "secche",
   "essiccato", "essiccata", "essiccati", "essiccate",
@@ -144,12 +184,18 @@ const QUALIFIERS_TO_STRIP = new Set<string>([
   "dissalato", "dissalata", "dissalati", "dissalate",
   "snocciolato", "snocciolata", "snocciolati", "snocciolate",
   "denocciolato", "denocciolata", "denocciolati", "denocciolate",
-  // EN
-  "fresh", "dried", "chopped", "sliced", "minced", "grated",
-  "crushed", "peeled", "halved", "ground", "frozen",
-  "raw", "cooked", "fried", "roasted", "toasted",
-  "fine", "finely", "roughly", "thinly", "thickly",
-  // FR
+  "affettato", "affettata", "affettati", "affettate",
+  // IT size
+  "grande", "grandi", "medio", "media", "medi", "medie",
+  "piccolo", "piccola", "piccoli", "piccole",
+  // EN prep
+  "fresh", "dried", "chopped", "diced", "sliced", "minced", "grated",
+  "crushed", "peeled", "halved", "quartered", "ground", "frozen",
+  "raw", "cooked", "fried", "roasted", "toasted", "shredded",
+  "fine", "finely", "roughly", "thinly", "thickly", "freshly",
+  // EN size
+  "small", "medium", "large",
+  // FR prep
   "frais", "fraîche", "fraiche", "fraîches", "fraiches",
   "sec", "sèche", "seche", "séchés", "seches",
   "haché", "hache", "hachée", "hachee", "hachés", "haches", "hachées",
@@ -158,6 +204,10 @@ const QUALIFIERS_TO_STRIP = new Set<string>([
   "coupé", "coupe", "coupée", "coupee", "coupés", "coupes",
   "pelé", "pele", "pelée", "pelee", "pelés", "peles",
   "surgelé", "surgele", "surgelés", "surgeles",
+  // FR size
+  "petit", "petite", "petits", "petites",
+  "moyen", "moyenne", "moyens", "moyennes",
+  "grand", "grands", "grandes", "gros", "grosse",
 ]);
 
 function stripParentheticals(s: string): string {
@@ -166,16 +216,34 @@ function stripParentheticals(s: string): string {
 
 function stripTrailingClauses(s: string): string {
   // Drop everything after the first comma — recipe annotations
-  // ("onion, finely chopped", "lemon, zested") are noise for shopping.
+  // ("onion, finely chopped", "olive oil, plus 1 tbsp extra to serve").
   const i = s.indexOf(",");
   if (i === -1) return s;
   return s.slice(0, i).trim();
 }
 
+function stripAlternativeTrailing(s: string): string {
+  // Drop recipe fallback clauses like "gruyère or vegetarian alternative".
+  return s
+    .replace(/\s+or\s+[\w\s'-]*alternative\b.*$/i, "")
+    .replace(/\s+(?:to taste|q\.?b\.?)$/i, "")
+    .trim();
+}
+
+function stripLeakedLeadingQuantity(s: string): string {
+  // Strip scraped leading quantities embedded in the name, e.g.:
+  // "150g/51/2oz cheddar" -> "cheddar", "1 onion" -> "onion".
+  // Preserves "00 flour" / "farina 00".
+  return s
+    .replace(/^\d+(?:[.,/–-]\d+)*\s*(?:g|kg|ml|l|oz|lb|tbsp|tsp)(?:\/[^\s]+)?\s+(?=[a-zA-ZÀ-ÿ])/i, "")
+    .replace(/^(?!00\b)\d+(?:[.,/]\d+)?\s+(?=[a-zA-ZÀ-ÿ])/i, "")
+    .trim();
+}
+
 function stripQualifiers(s: string): string {
   return s
     .split(" ")
-    .filter((tok) => tok && !QUALIFIERS_TO_STRIP.has(tok))
+    .filter((tok) => tok && !QUALIFIERS_TO_STRIP.has(tok.toLowerCase()))
     .join(" ");
 }
 
@@ -183,46 +251,54 @@ function singularizeHead(s: string): string {
   if (!s) return s;
   const parts = s.split(" ");
   const head = parts[0];
-  const sing = IT_PLURAL_TO_SINGULAR[head];
+  const sing = PLURAL_TO_SINGULAR[head];
   if (sing) parts[0] = sing;
   return parts.join(" ");
 }
 
 /**
- * Produce the aggregation KEY name from a raw ingredient name.
+ * Clean a raw recipe ingredient name for Bring! display and upstream
+ * translation (FEN-34): strips parentheticals, trailing comma clauses,
+ * size adjectives, and prep qualifiers WITHOUT singularizing.
  *
- * Pipeline (each step is conservative — only collapses items the user
- * would buy as one):
- *   1. lowercase + whitespace fold;
- *   2. drop parentheticals  "( ... )";
- *   3. drop trailing clauses after first ",";
- *   4. strip shopping-irrelevant qualifiers (fresco, fresh, tritato, ...);
- *   5. singularize the HEAD-word only via explicit map (preserves
- *      modifiers — "cipolle rosse" -> "cipolla rossa", but NOT merged
- *      with "cipolla bianca").
- *
- * Exported for tests; not consumed elsewhere.
+ * Preserves varietal qualifiers ("cipolle rosse" vs "cipolla bianca").
+ * Falls back to the trimmed raw input if cleaning would empty it.
  */
-export function normalizeName(s: string): string {
-  let out = s.toLowerCase().trim().replace(/\s+/g, " ");
-  out = stripParentheticals(out);
+export function cleanIngredientName(raw: string): string {
+  const trimmed = raw.trim().replace(/\s+/g, " ");
+  if (!trimmed) return "";
+
+  let out = stripParentheticals(trimmed);
   out = stripTrailingClauses(out);
+  out = stripAlternativeTrailing(out);
+  out = stripLeakedLeadingQuantity(out);
   out = stripQualifiers(out);
-  out = singularizeHead(out);
-  return out.trim();
+  out = out.trim().replace(/\s+/g, " ");
+
+  return out || trimmed;
 }
 
-function normalizeUnit(u: string | null | undefined): string {
+/**
+ * Produce the aggregation KEY name from a raw ingredient name:
+ * cleans recipe noise, lowercases, and singularizes the head-word only
+ * via explicit map.
+ */
+export function normalizeName(s: string): string {
+  const cleaned = cleanIngredientName(s).toLowerCase();
+  return singularizeHead(cleaned).trim();
+}
+
+export function normalizeUnit(u: string | null | undefined): string {
   if (!u) return "";
   const lo = u.toLowerCase().trim();
-  return UNIT_CANONICAL[lo] ?? lo;
+  return lo in UNIT_CANONICAL ? UNIT_CANONICAL[lo] : lo;
 }
 
 /**
  * Parse a quantity string into a number.
  * Supports integers, decimals (comma or dot), simple fractions ("1/2"),
  * and mixed numbers ("1 1/2"). Returns null when not parseable
- * (e.g. "q.b.", "a pinch", empty).
+ * (e.g. "q.b.", "to taste", empty).
  */
 function parseNumber(q: string | null | undefined): number | null {
   if (!q) return null;
@@ -235,6 +311,7 @@ function parseNumber(q: string | null | undefined): number | null {
   if (frac) {
     return parseInt(frac[1], 10) / parseInt(frac[2], 10);
   }
+  if (!/^\d+(?:\.\d+)?$/.test(s)) return null;
   const n = parseFloat(s);
   return Number.isFinite(n) ? n : null;
 }
@@ -244,15 +321,21 @@ function formatNumber(n: number): string {
   return n.toFixed(2).replace(/\.?0+$/, "");
 }
 
+function canonicalDisplayUnit(u: string | null | undefined): string | null {
+  const canon = normalizeUnit(u);
+  return canon === "" ? null : canon;
+}
+
 /**
- * Aggregate identical ingredients across one or more recipes.
+ * Aggregate identical ingredients across one or more recipes (FEN-33).
  *
- * Groups by (normalized name + canonical unit). Sums quantities when all
- * group members are numeric; otherwise leaves the group untouched to
- * avoid lossy merges (e.g. "200g pasta" + "q.b. pasta").
- *
- * Items with `alternativeGroupId` are passed through unchanged: alternatives
- * are a recipe-level concept that loses meaning when merged across recipes.
+ * - Normalizes count units (`unit`, `Unit`, `pezzo(i)`, `pz`, `pcs`, ...) to
+ *   dimensionless `null` so "2 cipolle" + "2 Unit cipolla" -> "4 cipolle".
+ * - Canonicalizes equivalent units (`gr` -> `g`, `cucchiai` -> `tbsp`, ...).
+ * - Merges mixed numeric / non-numeric entries ("panna" + "284 ml panna" ->
+ *   "284 ml panna"; "5 g sale" + "q.b. sale" -> "5 g sale").
+ * - Keeps non-convertible quantified units separate (`200 ml latte` vs `1 l latte`).
+ * - Passes `alternativeGroupId` items through unchanged.
  */
 export function aggregateIngredients<T extends AggregatableIngredient>(
   items: T[]
@@ -264,36 +347,80 @@ export function aggregateIngredients<T extends AggregatableIngredient>(
     else aggregable.push(it);
   }
 
-  const groups = new Map<string, T[]>();
+  // Group by (normalized name + canonical unit)
+  const groups = new Map<
+    string,
+    { normName: string; canonUnit: string; members: T[] }
+  >();
   for (const it of aggregable) {
-    const key = `${normalizeName(it.name)}|${normalizeUnit(it.unit)}`;
+    const normName = normalizeName(it.name);
+    const canonUnit = normalizeUnit(it.unit);
+    const key = `${normName}|${canonUnit}`;
     const existing = groups.get(key);
-    if (existing) existing.push(it);
-    else groups.set(key, [it]);
+    if (existing) existing.members.push(it);
+    else groups.set(key, { normName, canonUnit, members: [it] });
+  }
+
+  // Merge unitless non-numeric groups (e.g. bare "panna" or "q.b. sale") into
+  // an existing quantified group with the same normalized name (e.g. "284 ml panna").
+  const quantifiedByName = new Map<string, string>();
+  for (const [key, g] of groups) {
+    if (g.members.some((m) => parseNumber(m.quantity) !== null)) {
+      if (!quantifiedByName.has(g.normName)) {
+        quantifiedByName.set(g.normName, key);
+      }
+    }
+  }
+  for (const [key, g] of Array.from(groups.entries())) {
+    if (g.canonUnit !== "") continue;
+    const hasNumeric = g.members.some((m) => parseNumber(m.quantity) !== null);
+    if (hasNumeric) continue;
+    const targetKey = quantifiedByName.get(g.normName);
+    if (targetKey && targetKey !== key) {
+      groups.get(targetKey)!.members.push(...g.members);
+      groups.delete(key);
+    }
   }
 
   const result: AggregatableIngredient[] = [];
-  for (const group of groups.values()) {
-    if (group.length === 1) {
-      result.push(group[0]);
+  for (const { canonUnit, members } of groups.values()) {
+    const rep = members[0];
+    const displayUnit = canonUnit === "" ? null : canonUnit;
+    const optional = members.every((g) => g.optional === true);
+
+    if (members.length === 1) {
+      result.push({
+        name: rep.name,
+        quantity: rep.quantity ?? null,
+        unit: canonicalDisplayUnit(rep.unit),
+        optional: rep.optional,
+        alternativeGroupId: null,
+      });
       continue;
     }
-    const numbers = group.map((g) => parseNumber(g.quantity));
-    const allNumeric = numbers.every((n) => n !== null);
-    if (allNumeric) {
-      const total = numbers.reduce<number>((acc, n) => acc + (n ?? 0), 0);
-      const rep = group[0];
+
+    const numericValues = members
+      .map((m) => parseNumber(m.quantity))
+      .filter((n): n is number => n !== null);
+
+    if (numericValues.length > 0) {
+      const total = numericValues.reduce((acc, n) => acc + n, 0);
       result.push({
         name: rep.name,
         quantity: formatNumber(total),
-        unit: rep.unit,
-        // optional only if every member is optional
-        optional: group.every((g) => g.optional === true),
+        unit: displayUnit,
+        optional,
         alternativeGroupId: null,
       });
     } else {
-      // mixed numeric / non-numeric: safe fallback, no merge
-      result.push(...group);
+      // All non-numeric ("q.b.", empty): collapse to one quantity-free row
+      result.push({
+        name: rep.name,
+        quantity: null,
+        unit: null,
+        optional,
+        alternativeGroupId: null,
+      });
     }
   }
 

@@ -106,3 +106,13 @@ Sign in at [http://localhost:3100](http://localhost:3100) with `qa@dueforchette.
    ```bash
    DATABASE_URL="..." npx tsx scripts/create-user.ts your@email.com "Your Name" yourpassword
    ```
+
+## Updating Bring! Article Catalogs
+
+Static copies of Bring!'s locale article catalogs live in `src/lib/bring-catalog.{it,fr,en}.json` so shopping list items match Bring!'s icons without runtime network calls. Refresh them with:
+
+```bash
+curl -s https://web.getbring.com/locale/articles.it-IT.json -o src/lib/bring-catalog.it.json
+curl -s https://web.getbring.com/locale/articles.fr-FR.json -o src/lib/bring-catalog.fr.json
+curl -s https://web.getbring.com/locale/articles.en-US.json -o src/lib/bring-catalog.en.json
+```

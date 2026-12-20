@@ -1,18 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { formatIngredientLines } from "@/lib/ingredient-utils";
+import { parseBringLanguage } from "@/lib/ingredient-translator";
 import {
-  parseBringLanguage,
-  translateIngredientName,
-} from "@/lib/ingredient-translator";
+  buildBringShoppingList,
+  filterSkippedBringItems,
+  parseSkipParam,
+} from "@/lib/bring-shopping-list";
 
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const langParam = req.nextUrl.searchParams.get("lang");
-  const lang = langParam ? parseBringLanguage(langParam) : null;
+  const lang = parseBringLanguage(req.nextUrl.searchParams.get("lang"));
+  const skipSet = parseSkipParam(req.nextUrl.searchParams.get("skip"));
 
   const recipe = await prisma.recipe.findUnique({
     where: { id },
@@ -26,12 +27,8 @@ export async function GET(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  const ingredientsForBring = lang
-    ? recipe.ingredients.map((it) => ({
-        ...it,
-        name: translateIngredientName(it.name, lang),
-      }))
-    : recipe.ingredients;
+  const fullList = buildBringShoppingList(recipe.ingredients, lang);
+  const selected = filterSkippedBringItems(fullList, skipSet);
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -42,7 +39,7 @@ export async function GET(
     ...(recipe.servings && { recipeYield: String(recipe.servings) }),
     ...(recipe.prepTime && { prepTime: `PT${recipe.prepTime}M` }),
     ...(recipe.cookTime && { cookTime: `PT${recipe.cookTime}M` }),
-    recipeIngredient: formatIngredientLines(ingredientsForBring),
+    recipeIngredient: selected.map((item) => item.formattedLine),
     recipeInstructions: recipe.instructions.map((step) => ({
       "@type": "HowToStep",
       text: step.description,

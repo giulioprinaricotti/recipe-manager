@@ -1,11 +1,8 @@
 "use client";
 
 import { BringExportDialog } from "@/components/bring-export-dialog";
-import { getBringDeeplink, formatIngredientsForBring } from "@/lib/bring";
-import {
-  translateIngredientName,
-  type BringLanguage,
-} from "@/lib/ingredient-translator";
+import { getBringDeeplink } from "@/lib/bring";
+import type { BringLanguage } from "@/lib/ingredient-translator";
 
 interface Ingredient {
   name: string;
@@ -26,17 +23,13 @@ export function ShareTooBringButton({
   ingredients: Ingredient[];
   servings: number | null;
 }) {
-  function buildBringUrl(lang: BringLanguage): string {
-    const schemaUrl = `${window.location.origin}/api/recipes/${recipeId}/schema?lang=${lang}`;
+  function buildBringUrl(lang: BringLanguage, skippedIndices: number[]): string {
+    const params = new URLSearchParams({ lang });
+    if (skippedIndices.length > 0) {
+      params.set("skip", skippedIndices.join(","));
+    }
+    const schemaUrl = `${window.location.origin}/api/recipes/${recipeId}/schema?${params.toString()}`;
     return getBringDeeplink(schemaUrl, servings);
-  }
-
-  function buildClipboardText(lang: BringLanguage): string {
-    const translated = ingredients.map((it) => ({
-      ...it,
-      name: translateIngredientName(it.name, lang),
-    }));
-    return formatIngredientsForBring(translated);
   }
 
   async function handleCopyOrShare(text: string) {
@@ -53,8 +46,8 @@ export function ShareTooBringButton({
 
   return (
     <BringExportDialog
+      rawIngredients={ingredients}
       buildBringUrl={buildBringUrl}
-      buildClipboardText={buildClipboardText}
       onCopy={handleCopyOrShare}
     />
   );
