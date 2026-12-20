@@ -52,7 +52,9 @@ Prisma 7 on Supabase Postgres (`@prisma/adapter-pg`), next-auth credentials (JWT
 - **Close with the commit.** The commit message is the handoff document: what changed,
   why, how to verify it, which files. Then append one line to the parent folder's
   `../.brain/episodic.jsonl` (argument `"life"`, schema in `../CLAUDE.md`).
-- **Model.** Sonnet for tasks already designed and checkable by tests. Opus when the task
-  needs judgment: text people will read, product decisions not yet written down, a bug
-  with several possible causes, code about security or ownership. In doubt, Sonnet; if it
-  goes in circles for 2-3 turns, reopen the task with Opus.
+- **Model.** Sonnet for tasks already designed and checkable by tests, and for routine
+  closeout / housekeeping work (updating or closing Linear issues, git commits/pushes,
+  episodic log updates, simple lookups) — including delegated subagents. Opus when the
+  task needs judgment: text people will read, product decisions not yet written down, a
+  bug with several possible causes, code about security or ownership. In doubt, Sonnet;
+  if it goes in circles for 2-3 turns, reopen the task with Opus.
