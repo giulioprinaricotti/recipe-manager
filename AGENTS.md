@@ -49,9 +49,10 @@ Prisma 7 on Supabase Postgres (`@prisma/adapter-pg`), next-auth credentials (JWT
   (failures and the summary line). Do not run them again and again.
 - **QA by page text.** Reach the state with `bash scripts/qa-state.sh`, check pages by
   reading their text; take a screenshot only for the final proof.
-- **Close with the commit.** The commit message is the handoff document: what changed,
-  why, how to verify it, which files. Then append one line to the parent folder's
-  `../.brain/episodic.jsonl` (argument `"life"`, schema in `../CLAUDE.md`).
+- **Close with the commit.** We work live on `main`: once tests, typecheck, lint, and build
+  pass, commit and push straight to `main` without asking first. The commit message is the
+  handoff document: what changed, why, how to verify it, which files. Then append one line
+  to the parent folder's `../.brain/episodic.jsonl` (argument `"life"`, schema in `../CLAUDE.md`).
 - **Model.** Sonnet for tasks already designed and checkable by tests, and for routine
   closeout / housekeeping work (updating or closing Linear issues, git commits/pushes,
   episodic log updates, simple lookups) — including delegated subagents. Opus when the

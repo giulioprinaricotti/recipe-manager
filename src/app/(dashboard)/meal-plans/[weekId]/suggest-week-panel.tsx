@@ -34,24 +34,46 @@ const PROTEIN_BADGE: Record<ProteinType, { label: string; className: string }> =
   vegan: { label: "Vegan", className: "bg-emerald-100 text-emerald-800" },
 };
 
-export function SuggestWeekPanel({ weekId }: { weekId: string }) {
-  const [count, setCount] = useState<3 | 4>(4);
-  const [maxMeat, setMaxMeat] = useState<0 | 1 | null>(1);
+export function SuggestWeekPanel({
+  weekId,
+  initialCount = 4,
+  excludeIds = [],
+  existingMeatCount = 0,
+  autoStart = false,
+  onCancel,
+}: {
+  weekId: string;
+  initialCount?: number;
+  excludeIds?: string[];
+  existingMeatCount?: number;
+  autoStart?: boolean;
+  onCancel?: () => void;
+}) {
+  const isPartialFill = excludeIds.length > 0;
+  const clampedInitial = Math.min(Math.max(initialCount, 1), 4);
+  const [count, setCount] = useState<number>(clampedInitial);
+  const [maxMeat, setMaxMeat] = useState<0 | 1 | null>(
+    existingMeatCount >= 1 ? 0 : 1
+  );
   const [draft, setDraft] = useState<SuggestedRecipeDTO[] | null>(null);
-  const [seenIds, setSeenIds] = useState<string[]>([]);
+  const [seenIds, setSeenIds] = useState<string[]>(excludeIds);
   const [swappingId, setSwappingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isSuggesting, startSuggestTransition] = useTransition();
   const [isConfirming, startConfirmTransition] = useTransition();
 
+  const effectiveMaxMeat =
+    maxMeat === null ? null : Math.max(0, maxMeat - existingMeatCount);
+
   function runSuggest(excludePrevious = false) {
     setError(null);
     startSuggestTransition(async () => {
       const currentIds = excludePrevious && draft ? draft.map((r) => r.id) : [];
+      const allExcluded = Array.from(new Set([...excludeIds, ...currentIds]));
       const result = await suggestWeekAction(weekId, {
         count,
-        maxMeat,
-        excludeIds: currentIds,
+        maxMeat: effectiveMaxMeat,
+        excludeIds: allExcluded,
       });
 
       if ("error" in result) {
@@ -60,12 +82,16 @@ export function SuggestWeekPanel({ weekId }: { weekId: string }) {
       }
 
       if (result.recipes.length === 0) {
-        // If excluding previous exhausted a small catalog, retry without exclusions.
+        // If excluding previous exhausted a small catalog, retry excluding only already-planned IDs.
         if (currentIds.length > 0) {
-          const retry = await suggestWeekAction(weekId, { count, maxMeat });
+          const retry = await suggestWeekAction(weekId, {
+            count,
+            maxMeat: effectiveMaxMeat,
+            excludeIds,
+          });
           if ("recipes" in retry && retry.recipes.length > 0) {
             setDraft(retry.recipes);
-            setSeenIds(retry.recipes.map((r) => r.id));
+            setSeenIds(Array.from(new Set([...excludeIds, ...retry.recipes.map((r) => r.id)])));
             return;
           }
         }
@@ -74,7 +100,7 @@ export function SuggestWeekPanel({ weekId }: { weekId: string }) {
       }
 
       setDraft(result.recipes);
-      setSeenIds(result.recipes.map((r) => r.id));
+      setSeenIds(Array.from(new Set([...excludeIds, ...result.recipes.map((r) => r.id)])));
     });
   }
 
@@ -87,20 +113,20 @@ export function SuggestWeekPanel({ weekId }: { weekId: string }) {
       const pinnedIds = draft
         .filter((r) => r.id !== recipeId)
         .map((r) => r.id);
-      const excludeIds = Array.from(new Set([...seenIds, recipeId]));
+      const excludeAll = Array.from(new Set([...excludeIds, ...seenIds, recipeId]));
 
       let result = await swapSuggestedRecipeAction(weekId, {
         pinnedIds,
-        excludeIds,
-        maxMeat,
+        excludeIds: excludeAll,
+        maxMeat: effectiveMaxMeat,
       });
 
-      // If we cycled through every recipe in the catalog, reset seenIds to just the current draft.
-      if ("recipe" in result && !result.recipe && excludeIds.length > draft.length) {
+      // If we cycled through every recipe in the catalog, reset seenIds to just the current draft + planned.
+      if ("recipe" in result && !result.recipe && excludeAll.length > draft.length + excludeIds.length) {
         result = await swapSuggestedRecipeAction(weekId, {
           pinnedIds,
-          excludeIds: draft.map((r) => r.id),
-          maxMeat,
+          excludeIds: Array.from(new Set([...excludeIds, ...draft.map((r) => r.id)])),
+          maxMeat: effectiveMaxMeat,
         });
       }
 
@@ -137,37 +163,44 @@ export function SuggestWeekPanel({ weekId }: { weekId: string }) {
         return;
       }
       setDraft(null);
+      onCancel?.();
     });
   }
 
   if (!draft) {
     return (
-      <div className="flex flex-col items-center justify-center py-16 text-center rounded-xl border border-dashed px-6">
-        <SparklesIcon className="size-8 text-muted-foreground mb-3" />
-        <h2 className="text-xl font-semibold">No recipes planned yet</h2>
-        <p className="mt-1.5 text-sm text-muted-foreground max-w-md">
+      <div className="flex flex-col items-center justify-center py-10 text-center rounded-xl border border-dashed px-6">
+        <SparklesIcon className="size-7 text-muted-foreground mb-2.5" />
+        <h2 className="text-lg font-semibold">
+          {isPartialFill
+            ? `Suggest ${count} more ${count === 1 ? "recipe" : "recipes"}`
+            : "No recipes planned yet"}
+        </h2>
+        <p className="mt-1 text-sm text-muted-foreground max-w-md">
           Start with an automatic draft from recipes you haven&apos;t cooked
           recently, matched to the season.
         </p>
 
-        <div className="flex flex-wrap items-center justify-center gap-2 mt-5">
-          <div className="inline-flex rounded-lg border p-0.5 bg-muted/40 text-xs">
-            {([3, 4] as const).map((n) => (
-              <button
-                key={n}
-                type="button"
-                onClick={() => setCount(n)}
-                className={cn(
-                  "px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer",
-                  count === n
-                    ? "bg-background shadow-xs text-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                {n} recipes
-              </button>
-            ))}
-          </div>
+        <div className="flex flex-wrap items-center justify-center gap-2 mt-4">
+          {!isPartialFill && (
+            <div className="inline-flex rounded-lg border p-0.5 bg-muted/40 text-xs">
+              {([3, 4] as const).map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setCount(n)}
+                  className={cn(
+                    "px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer",
+                    count === n
+                      ? "bg-background shadow-xs text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {n} recipes
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="inline-flex rounded-lg border p-0.5 bg-muted/40 text-xs">
             {(
@@ -194,14 +227,24 @@ export function SuggestWeekPanel({ weekId }: { weekId: string }) {
           </div>
         </div>
 
-        <Button
-          className="mt-5"
-          onClick={() => runSuggest(false)}
-          disabled={isSuggesting}
-        >
-          <SparklesIcon className="size-4 mr-1.5" />
-          {isSuggesting ? "Building draft..." : "Suggest week"}
-        </Button>
+        <div className="flex items-center gap-2 mt-4">
+          <Button
+            onClick={() => runSuggest(false)}
+            disabled={isSuggesting}
+          >
+            <SparklesIcon className="size-4 mr-1.5" />
+            {isSuggesting
+              ? "Building draft..."
+              : autoStart || isPartialFill
+                ? `Suggest ${count}`
+                : "Suggest week"}
+          </Button>
+          {onCancel && (
+            <Button variant="ghost" onClick={onCancel} disabled={isSuggesting}>
+              Cancel
+            </Button>
+          )}
+        </div>
 
         {error && (
           <p className="mt-3 text-sm text-destructive" role="alert">

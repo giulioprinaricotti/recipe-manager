@@ -74,3 +74,65 @@ export function formatLastCooked(
   if (weeks === 1) return "1 week ago";
   return `${weeks} weeks ago`;
 }
+
+export interface RotationRecipeCandidate {
+  id: string;
+  tags: string[];
+  lastCooked: Date | null;
+}
+
+const NON_MAIN_TAGS = new Set(["breakfast", "dessert"]);
+
+/**
+ * Pick recipes that haven't been cooked in a while (at least `minWeeksAgo` or
+ * never cooked), preferring current-season dishes and skipping desserts/breakfasts
+ * and any excluded IDs (e.g. recipes already planned for this/next week).
+ */
+export function selectForgottenSeasonalRecipes<T extends RotationRecipeCandidate>(
+  recipes: T[],
+  options: {
+    targetSeason: SeasonSlug;
+    referenceWeekStart: Date;
+    excludeIds?: Iterable<string>;
+    minWeeksAgo?: number;
+    limit?: number;
+  }
+): T[] {
+  const excluded = new Set(options.excludeIds ?? []);
+  const minWeeksAgo = options.minWeeksAgo ?? 4;
+  const limit = options.limit ?? 5;
+
+  const eligible = recipes.filter((r) => {
+    if (excluded.has(r.id)) return false;
+    if (!r.tags.includes("main") && r.tags.some((t) => NON_MAIN_TAGS.has(t))) {
+      return false;
+    }
+    const weeks = weeksSince(r.lastCooked, options.referenceWeekStart);
+    if (r.lastCooked !== null && (weeks === null || weeks < minWeeksAgo)) {
+      return false;
+    }
+    return true;
+  });
+
+  const seasonRank = (tags: string[]) => {
+    const seasonTags = tags.filter((t) =>
+      (SEASON_SLUGS as readonly string[]).includes(t)
+    );
+    if (seasonTags.includes(options.targetSeason)) return 2;
+    if (seasonTags.length === 0) return 1;
+    return 0;
+  };
+
+  return eligible
+    .sort((a, b) => {
+      const seasonDiff = seasonRank(b.tags) - seasonRank(a.tags);
+      if (seasonDiff !== 0) return seasonDiff;
+
+      // Never cooked first, then oldest cooked week first.
+      if (a.lastCooked === null && b.lastCooked === null) return 0;
+      if (a.lastCooked === null) return -1;
+      if (b.lastCooked === null) return 1;
+      return a.lastCooked.getTime() - b.lastCooked.getTime();
+    })
+    .slice(0, limit);
+}

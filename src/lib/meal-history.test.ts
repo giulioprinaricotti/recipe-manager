@@ -3,6 +3,7 @@ import {
   computeLastCookedByRecipe,
   formatLastCooked,
   getSeasonForDate,
+  selectForgottenSeasonalRecipes,
   weeksSince,
 } from "./meal-history";
 import { getWeekStart } from "./weeks";
@@ -53,5 +54,40 @@ describe("formatLastCooked & weeksSince", () => {
 
   it("returns null for future dates", () => {
     expect(weeksSince(new Date("2026-12-21T00:00:00Z"), getWeekStart(today))).toBeNull();
+  });
+});
+
+describe("selectForgottenSeasonalRecipes", () => {
+  const currentWeek = new Date("2026-12-14T00:00:00Z");
+  const oneWeekAgo = new Date("2026-12-07T00:00:00Z");
+  const fiveWeeksAgo = new Date("2026-11-09T00:00:00Z");
+  const nineWeeksAgo = new Date("2026-10-12T00:00:00Z");
+
+  it("ranks current-season never-cooked/oldest recipes first and excludes recent/excluded/desserts", () => {
+    const picked = selectForgottenSeasonalRecipes(
+      [
+        { id: "recent", tags: ["winter"], lastCooked: oneWeekAgo },
+        { id: "excluded", tags: ["winter"], lastCooked: null },
+        { id: "dessert", tags: ["winter", "dessert"], lastCooked: null },
+        { id: "summer", tags: ["summer"], lastCooked: null },
+        { id: "winter-old", tags: ["winter"], lastCooked: nineWeeksAgo },
+        { id: "winter-mid", tags: ["winter"], lastCooked: fiveWeeksAgo },
+        { id: "winter-never", tags: ["winter"], lastCooked: null },
+        { id: "all-year", tags: [], lastCooked: null },
+      ],
+      {
+        targetSeason: "winter",
+        referenceWeekStart: currentWeek,
+        excludeIds: ["excluded"],
+        limit: 4,
+      }
+    );
+
+    expect(picked.map((r) => r.id)).toEqual([
+      "winter-never",
+      "winter-old",
+      "winter-mid",
+      "all-year",
+    ]);
   });
 });

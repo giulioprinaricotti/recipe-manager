@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
@@ -7,113 +6,206 @@ import {
   toWeekId,
   formatWeekLabel,
 } from "@/lib/weeks";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
-import { WeekListScroller } from "./week-list-scroller";
+import {
+  formatLastCooked,
+  getSeasonForDate,
+  selectForgottenSeasonalRecipes,
+  weeksSince,
+} from "@/lib/meal-history";
+import { getLastCookedMapForUser } from "@/lib/meal-history-db";
+import {
+  inferProteinTypeHeuristic,
+  isProteinType,
+  type ProteinType,
+} from "@/lib/recipe-enrichment";
+import { getTag } from "@/lib/tags";
+import {
+  MealPlansDashboard,
+  type ForgottenRecipeItem,
+  type PlannedRecipeItem,
+  type RecentCookedItem,
+  type WeekSummary,
+} from "./meal-plans-dashboard";
+
+function extractShortRange(label: string): string {
+  const match = label.match(/\(([^)]+)\)$/);
+  return match ? match[1] : label;
+}
 
 export default async function MealPlansPage() {
   const session = await auth();
+  const userId = session!.user.id;
   const today = new Date();
   const weeks = generateWeekRange(8, 4, today);
   const currentWeekStart = getWeekStart(today);
-  const currentWeekId = toWeekId(currentWeekStart);
+  const nextWeekStart = new Date(currentWeekStart);
+  nextWeekStart.setUTCDate(nextWeekStart.getUTCDate() + 7);
 
-  const mealPlans = await prisma.mealPlan.findMany({
-    where: {
-      userId: session!.user.id,
-      weekStart: {
-        gte: weeks[0],
-        lte: weeks[weeks.length - 1],
-      },
-    },
-    include: {
-      items: {
-        include: {
-          recipe: {
-            select: { id: true, title: true, imageUrl: true },
-          },
+  const [mealPlans, userRecipes, lastCookedMap] = await Promise.all([
+    prisma.mealPlan.findMany({
+      where: {
+        userId,
+        weekStart: {
+          gte: weeks[0],
+          lte: weeks[weeks.length - 1],
         },
-        orderBy: { order: "asc" },
       },
-    },
-  });
+      include: {
+        items: {
+          include: {
+            recipe: {
+              select: {
+                id: true,
+                title: true,
+                imageUrl: true,
+                prepTime: true,
+                cookTime: true,
+                tags: true,
+                proteinType: true,
+                ingredients: {
+                  orderBy: { order: "asc" },
+                  select: {
+                    name: true,
+                    quantity: true,
+                    unit: true,
+                    optional: true,
+                    alternativeGroupId: true,
+                  },
+                },
+              },
+            },
+          },
+          orderBy: { order: "asc" },
+        },
+      },
+    }),
+    prisma.recipe.findMany({
+      where: { userId },
+      select: {
+        id: true,
+        title: true,
+        tags: true,
+        proteinType: true,
+        ingredients: { select: { name: true } },
+      },
+    }),
+    getLastCookedMapForUser(userId, today),
+  ]);
 
   const plansByWeek = new Map(
     mealPlans.map((p) => [p.weekStart.toISOString(), p])
   );
 
+  function toWeekSummary(weekStart: Date): WeekSummary {
+    const label = formatWeekLabel(weekStart, today);
+    const plan = plansByWeek.get(weekStart.toISOString());
+    const recipes: PlannedRecipeItem[] = (plan?.items ?? []).map(({ recipe }) => {
+      const proteinType: ProteinType = isProteinType(recipe.proteinType)
+        ? recipe.proteinType
+        : inferProteinTypeHeuristic(
+            recipe.tags,
+            recipe.ingredients.map((i) => i.name),
+            recipe.title
+          );
+      return {
+        id: recipe.id,
+        title: recipe.title,
+        imageUrl: recipe.imageUrl,
+        prepTime: recipe.prepTime,
+        cookTime: recipe.cookTime,
+        proteinType,
+        ingredients: recipe.ingredients,
+      };
+    });
+
+    return {
+      weekId: toWeekId(weekStart),
+      label,
+      shortRange: extractShortRange(label),
+      isPast: weekStart.getTime() < currentWeekStart.getTime(),
+      recipes,
+    };
+  }
+
+  const thisWeek = toWeekSummary(currentWeekStart);
+  const nextWeek = toWeekSummary(nextWeekStart);
+
+  // Most recent past weeks first
+  const pastWeeks = weeks
+    .filter((w) => w.getTime() < currentWeekStart.getTime())
+    .reverse()
+    .map(toWeekSummary);
+
+  const futureWeeks = weeks
+    .filter((w) => w.getTime() > nextWeekStart.getTime())
+    .map(toWeekSummary);
+
+  // Recipes cooked in the previous 1–3 weeks (excluding this week itself so it
+  // serves as memory of what not to repeat).
+  const seenRecent = new Set<string>();
+  const recentlyCooked: RecentCookedItem[] = [];
+  for (const week of pastWeeks.slice(0, 3)) {
+    const weekStartDate = weeks.find((w) => toWeekId(w) === week.weekId);
+    const wAgo = weekStartDate ? weeksSince(weekStartDate, currentWeekStart) : null;
+    const label = wAgo === 1 ? "1w ago" : wAgo ? `${wAgo}w ago` : week.shortRange;
+    for (const recipe of week.recipes) {
+      if (seenRecent.has(recipe.id)) continue;
+      seenRecent.add(recipe.id);
+      recentlyCooked.push({
+        id: recipe.id,
+        title: recipe.title,
+        weeksAgoLabel: label,
+      });
+    }
+  }
+
+  const nextSeason = getSeasonForDate(nextWeekStart);
+  const currentSeasonLabel = getTag(nextSeason)?.label ?? nextSeason;
+  const activeWeekIds = new Set([
+    ...thisWeek.recipes.map((r) => r.id),
+    ...nextWeek.recipes.map((r) => r.id),
+  ]);
+
+  const forgottenCandidates = userRecipes.map((r) => ({
+    id: r.id,
+    title: r.title,
+    tags: r.tags,
+    proteinType: isProteinType(r.proteinType)
+      ? r.proteinType
+      : inferProteinTypeHeuristic(
+          r.tags,
+          r.ingredients.map((i) => i.name),
+          r.title
+        ),
+    lastCooked: lastCookedMap.get(r.id) ?? null,
+  }));
+
+  const forgottenRecipes: ForgottenRecipeItem[] = selectForgottenSeasonalRecipes(
+    forgottenCandidates,
+    {
+      targetSeason: nextSeason,
+      referenceWeekStart: currentWeekStart,
+      excludeIds: activeWeekIds,
+      minWeeksAgo: 4,
+      limit: 5,
+    }
+  ).map((r) => ({
+    id: r.id,
+    title: r.title,
+    proteinType: r.proteinType,
+    lastCookedLabel: formatLastCooked(r.lastCooked, today),
+  }));
+
   return (
-    <div className="max-w-2xl mx-auto">
-      <div className="mb-6">
-        <h1 className="text-2xl font-semibold">Meal Plans</h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Plan your weekly meals and look back at past weeks.
-        </p>
-      </div>
-
-      <WeekListScroller currentWeekId={currentWeekId}>
-        <div className="space-y-3">
-          {weeks.map((weekStart) => {
-            const weekId = toWeekId(weekStart);
-            const isCurrent = weekStart.getTime() === currentWeekStart.getTime();
-            const isPast = weekStart.getTime() < currentWeekStart.getTime();
-            const plan = plansByWeek.get(weekStart.toISOString());
-            const recipes = plan?.items.map((i) => i.recipe) ?? [];
-
-            return (
-              <Link key={weekId} href={`/meal-plans/${weekId}`}>
-                <Card
-                  data-week-id={weekId}
-                  className={cn(
-                    "hover:shadow-md transition-shadow",
-                    isCurrent && "border-primary border-2",
-                    isPast && "opacity-60",
-                    recipes.length === 0 && "border-dashed"
-                  )}
-                >
-                  <CardHeader className="pb-2">
-                    <CardTitle className="text-base">
-                      {formatWeekLabel(weekStart, today)}
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    {recipes.length > 0 ? (
-                      <div className="flex items-center gap-3">
-                        <div className="flex -space-x-2 shrink-0">
-                          {recipes.slice(0, 4).map((recipe) =>
-                            recipe.imageUrl ? (
-                              <img
-                                key={recipe.id}
-                                src={recipe.imageUrl}
-                                alt={recipe.title}
-                                className="w-8 h-8 rounded-full object-cover border-2 border-background"
-                              />
-                            ) : (
-                              <div
-                                key={recipe.id}
-                                className="w-8 h-8 rounded-full bg-muted border-2 border-background flex items-center justify-center text-xs font-medium text-muted-foreground"
-                              >
-                                {recipe.title.charAt(0)}
-                              </div>
-                            )
-                          )}
-                        </div>
-                        <p className="text-sm text-muted-foreground truncate">
-                          {recipes.map((r) => r.title).join(", ")}
-                        </p>
-                      </div>
-                    ) : (
-                      <p className="text-sm text-muted-foreground">
-                        No meals planned
-                      </p>
-                    )}
-                  </CardContent>
-                </Card>
-              </Link>
-            );
-          })}
-        </div>
-      </WeekListScroller>
-    </div>
+    <MealPlansDashboard
+      userId={userId}
+      thisWeek={thisWeek}
+      nextWeek={nextWeek}
+      pastWeeks={pastWeeks}
+      futureWeeks={futureWeeks}
+      recentlyCooked={recentlyCooked}
+      forgottenRecipes={forgottenRecipes}
+      currentSeasonLabel={currentSeasonLabel}
+    />
   );
 }
