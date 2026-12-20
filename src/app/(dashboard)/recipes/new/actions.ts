@@ -17,11 +17,22 @@ import {
   type ExtractedRecipe,
   type ExtractionFailure,
 } from "@/lib/recipe-text-extractor";
+import {
+  cleanRecipeIngredientsWithAI,
+  diffIngredientCleanups,
+  isIngredientCleanerEnabled,
+  type CleanedIngredientRow,
+  type IngredientSuggestionDiff,
+  type RawIngredientRow,
+} from "@/lib/ingredient-cleaner";
 import { getTag, type TagSlug } from "@/lib/tags";
 import type { EditedRecipePayload } from "./types";
 
-/** A draft from a link: recipe sites give no tags, Instagram captions may. */
-export type ImportedRecipe = ScrapedRecipe & { tags?: TagSlug[] };
+/** A draft from a link: URL scrapes may include Haiku-cleaned rows & tags. */
+export type ImportedRecipe = ScrapedRecipe & {
+  tags?: TagSlug[];
+  structuredIngredients?: CleanedIngredientRow[];
+};
 
 const INSTAGRAM_NO_RECIPE =
   "The caption of this post has no recipe. It may be in the images or only spoken in the video.";
@@ -45,6 +56,28 @@ export async function scrapeRecipeAction(
     if (!data) {
       return { error: "No recipe data found at this URL. The site may not use structured recipe markup." };
     }
+
+    // Best-effort Haiku cleanup for scraped ingredients + tag suggestions;
+    // falls back transparently to regex parsing if unavailable.
+    if (isIngredientCleanerEnabled() && data.ingredients.length > 0) {
+      const parsed = data.ingredients.map((raw) => parseIngredient(raw));
+      const cleaned = await cleanRecipeIngredientsWithAI({
+        title: data.title,
+        ingredients: parsed,
+        instructions: data.instructions,
+        suggestTags: true,
+      });
+      if (cleaned) {
+        return {
+          data: {
+            ...data,
+            structuredIngredients: cleaned.ingredients,
+            tags: cleaned.tags,
+          },
+        };
+      }
+    }
+
     return { data };
   } catch (err) {
     if (err instanceof UnsafeUrlError) return { error: err.message };
@@ -258,4 +291,47 @@ export async function saveEditedRecipe(
   after(() => enrichAndPersistRecipe(created.id));
 
   return { id: created.id };
+}
+
+export async function suggestIngredientCleanupsAction(
+  rows: RawIngredientRow[]
+): Promise<{ diffs: IngredientSuggestionDiff[] } | { error: string }> {
+  const session = await auth();
+  if (!session?.user?.id) {
+    return { error: "Not authenticated" };
+  }
+
+  if (!isIngredientCleanerEnabled()) {
+    return { error: "AI ingredient cleanup is not available right now." };
+  }
+
+  const nonEmpty = rows
+    .map((row, index) => ({ row, index }))
+    .filter(({ row }) => row.name.trim().length > 0);
+
+  if (nonEmpty.length === 0) {
+    return { diffs: [] };
+  }
+
+  const cleaned = await cleanRecipeIngredientsWithAI({
+    ingredients: nonEmpty.map((entry) => entry.row),
+    suggestTags: false,
+  });
+
+  if (!cleaned) {
+    return { error: "Could not analyze ingredients right now. Try again." };
+  }
+
+  const rawDiffs = diffIngredientCleanups(
+    nonEmpty.map((entry) => entry.row),
+    cleaned.ingredients
+  );
+
+  // Remap indices back to the caller's full row array.
+  const diffs: IngredientSuggestionDiff[] = rawDiffs.map((d) => ({
+    ...d,
+    index: nonEmpty[d.index].index,
+  }));
+
+  return { diffs };
 }

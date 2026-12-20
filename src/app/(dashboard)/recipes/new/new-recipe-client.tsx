@@ -93,17 +93,26 @@ export function NewRecipeClient({
   function loadDraft(data: RecipeDraft) {
     setRecipe(data);
     setEditIngredients(
-      data.ingredients.map((raw) => {
-        const { name, quantity, unit } = parseIngredient(raw);
-        return {
-          key: crypto.randomUUID(),
-          name,
-          quantity: quantity ?? "",
-          unit: unit ?? "",
-          optional: false,
-          alternativeGroupId: null,
-        };
-      }),
+      data.structuredIngredients
+        ? data.structuredIngredients.map((ing) => ({
+            key: crypto.randomUUID(),
+            name: ing.name,
+            quantity: ing.quantity ?? "",
+            unit: ing.unit ?? "",
+            optional: false,
+            alternativeGroupId: null,
+          }))
+        : data.ingredients.map((raw) => {
+            const { name, quantity, unit } = parseIngredient(raw);
+            return {
+              key: crypto.randomUUID(),
+              name,
+              quantity: quantity ?? "",
+              unit: unit ?? "",
+              optional: false,
+              alternativeGroupId: null,
+            };
+          }),
     );
     setEditInstructions(
       data.instructions.map((desc) => ({

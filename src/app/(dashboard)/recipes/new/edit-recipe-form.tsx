@@ -1,10 +1,15 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
-import { X, Plus, GitBranch } from "lucide-react";
+import { useState, useTransition, type ReactNode } from "react";
+import { X, Plus, GitBranch, Sparkles, Check, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import type {
+  CleanedIngredientRow,
+  IngredientSuggestionDiff,
+} from "@/lib/ingredient-cleaner";
+import { suggestIngredientCleanupsAction } from "./actions";
 import { IngredientAutocomplete } from "./ingredient-autocomplete";
 import type {
   EditableIngredient,
@@ -38,6 +43,97 @@ export function EditRecipeForm({
   const [addRow, setAddRow] = useState(emptyAddRow);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [suggestions, setSuggestions] = useState<
+    Array<IngredientSuggestionDiff & { targetKey: string | "__addRow__" }>
+  >([]);
+  const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
+  const [isCheckingCleanup, startCleanupTransition] = useTransition();
+
+  function formatRowPreview(row: CleanedIngredientRow): string {
+    return [row.quantity, row.unit, row.name].filter(Boolean).join(" ");
+  }
+
+  function handleCheckCleanups() {
+    setCleanupNotice(null);
+    const rows = [
+      ...ingredients.map((ing) => ({
+        targetKey: ing.key,
+        name: ing.name,
+        quantity: ing.quantity,
+        unit: ing.unit,
+      })),
+      ...(addRow.name.trim()
+        ? [
+            {
+              targetKey: "__addRow__" as const,
+              name: addRow.name,
+              quantity: addRow.quantity,
+              unit: addRow.unit,
+            },
+          ]
+        : []),
+    ];
+
+    startCleanupTransition(async () => {
+      const result = await suggestIngredientCleanupsAction(
+        rows.map((r) => ({ name: r.name, quantity: r.quantity, unit: r.unit }))
+      );
+      if ("error" in result) {
+        setCleanupNotice(result.error);
+        setSuggestions([]);
+        return;
+      }
+      if (result.diffs.length === 0) {
+        setSuggestions([]);
+        setCleanupNotice("All ingredients look clean.");
+        return;
+      }
+      setSuggestions(
+        result.diffs.map((d) => ({
+          ...d,
+          targetKey: rows[d.index].targetKey,
+        }))
+      );
+    });
+  }
+
+  function applySuggestion(
+    sug: IngredientSuggestionDiff & { targetKey: string | "__addRow__" }
+  ) {
+    if (sug.targetKey === "__addRow__") {
+      setAddRow((prev) => ({
+        ...prev,
+        name: sug.suggested.name,
+        quantity: sug.suggested.quantity ?? "",
+        unit: sug.suggested.unit ?? "",
+      }));
+    } else {
+      setIngredients((prev) =>
+        prev.map((ing) =>
+          ing.key === sug.targetKey
+            ? {
+                ...ing,
+                name: sug.suggested.name,
+                quantity: sug.suggested.quantity ?? "",
+                unit: sug.suggested.unit ?? "",
+              }
+            : ing
+        )
+      );
+    }
+    setSuggestions((prev) => prev.filter((s) => s.targetKey !== sug.targetKey));
+  }
+
+  function dismissSuggestion(targetKey: string) {
+    setSuggestions((prev) => prev.filter((s) => s.targetKey !== targetKey));
+  }
+
+  function applyAllSuggestions() {
+    for (const sug of suggestions) {
+      applySuggestion(sug);
+    }
+    setSuggestions([]);
+  }
 
   function updateIngredient(
     key: string,
@@ -47,10 +143,6 @@ export function EditRecipeForm({
     setIngredients((prev) =>
       prev.map((ing) => (ing.key === key ? { ...ing, [field]: value } : ing))
     );
-  }
-
-  function removeIngredient(key: string) {
-    setIngredients((prev) => prev.filter((ing) => ing.key !== key));
   }
 
   function toggleQb(key: string) {
@@ -193,14 +285,113 @@ export function EditRecipeForm({
 
       {/* Ingredients */}
       <section>
-        <h3 className="text-sm font-medium mb-2">Ingredients</h3>
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <h3 className="text-sm font-medium">Ingredients</h3>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={handleCheckCleanups}
+            disabled={
+              isCheckingCleanup ||
+              (!addRow.name.trim() &&
+                ingredients.every((ing) => !ing.name.trim()))
+            }
+            className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+          >
+            {isCheckingCleanup ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                Checking...
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-3.5 w-3.5 mr-1" />
+                Clean up
+              </>
+            )}
+          </Button>
+        </div>
+
+        {cleanupNotice && (
+          <p className="text-xs text-muted-foreground mb-2">{cleanupNotice}</p>
+        )}
+
+        {suggestions.length > 0 && (
+          <div className="rounded-lg border bg-muted/40 p-3 mb-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-medium">
+                Did you mean? ({suggestions.length}{" "}
+                {suggestions.length === 1 ? "suggestion" : "suggestions"})
+              </p>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  onClick={applyAllSuggestions}
+                  className="h-6 px-2 text-xs"
+                >
+                  Apply all
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setSuggestions([])}
+                  className="h-6 px-2 text-xs"
+                >
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              {suggestions.map((sug) => (
+                <div
+                  key={sug.targetKey}
+                  className="flex items-center justify-between gap-2 rounded-md bg-background border px-2.5 py-1.5 text-xs"
+                >
+                  <div className="min-w-0 flex-1 flex flex-wrap items-center gap-1.5">
+                    <span className="text-muted-foreground line-through">
+                      {formatRowPreview(sug.original)}
+                    </span>
+                    <span className="text-muted-foreground">→</span>
+                    <span className="font-medium text-foreground">
+                      {formatRowPreview(sug.suggested)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      onClick={() => applySuggestion(sug)}
+                      className="h-6 w-6"
+                      title="Accept suggestion"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => dismissSuggestion(sug.targetKey)}
+                      className="h-6 w-6 text-muted-foreground"
+                      title="Dismiss suggestion"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="space-y-3 sm:space-y-2">
           {ingredients.map((ing, i) => {
             const prevIng = ingredients[i - 1];
             const isGrouped = !!ing.alternativeGroupId;
-            const isFirstInGroup =
-              isGrouped &&
-              (!prevIng || prevIng.alternativeGroupId !== ing.alternativeGroupId);
             const isContinuation =
               isGrouped && prevIng?.alternativeGroupId === ing.alternativeGroupId;
 
