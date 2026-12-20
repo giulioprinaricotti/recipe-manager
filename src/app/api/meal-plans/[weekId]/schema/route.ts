@@ -3,10 +3,10 @@ import { prisma } from "@/lib/prisma";
 import { fromWeekId, formatWeekLabel } from "@/lib/weeks";
 import { parseBringLanguage } from "@/lib/ingredient-translator";
 import {
-  buildBringShoppingList,
   filterSkippedBringItems,
   parseSkipParam,
 } from "@/lib/bring-shopping-list";
+import { resolveMealPlanShoppingList } from "@/lib/ai-shopping-list-db";
 
 export async function GET(
   req: NextRequest,
@@ -48,7 +48,13 @@ export async function GET(
   const rawIngredients = mealPlan.items.flatMap(
     (item) => item.recipe.ingredients
   );
-  const fullList = buildBringShoppingList(rawIngredients, lang);
+  const fullList = await resolveMealPlanShoppingList({
+    mealPlanId: mealPlan.id,
+    rawIngredients,
+    existingCache: mealPlan.shoppingListCache,
+    existingHash: mealPlan.shoppingListHash,
+    lang,
+  });
   const selected = filterSkippedBringItems(fullList, skipSet);
   const allIngredients = selected.map((item) => item.formattedLine);
 

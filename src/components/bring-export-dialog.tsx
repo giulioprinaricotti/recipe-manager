@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
+import { useMemo, useState, useTransition } from "react";
+import { CheckIcon, CopyIcon, ExternalLinkIcon, Loader2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -21,6 +21,10 @@ import {
   buildBringShoppingList,
   type BringShoppingListItem,
 } from "@/lib/bring-shopping-list";
+import {
+  materializeCachedShoppingList,
+  type CachedShoppingEntry,
+} from "@/lib/ai-shopping-list-types";
 import { cn } from "@/lib/utils";
 
 const STORAGE_KEY = "dueforchette:bring-lang";
@@ -37,23 +41,36 @@ function readStoredLanguage(): BringLanguage {
 export function BringExportDialog({
   rawIngredients,
   buildBringUrl,
+  initialCachedEntries = null,
+  loadCachedEntries,
   onCopy,
 }: {
   rawIngredients: AggregatableIngredient[];
   buildBringUrl: (lang: BringLanguage, skippedIndices: number[]) => string;
+  initialCachedEntries?: CachedShoppingEntry[] | null;
+  loadCachedEntries?: () => Promise<CachedShoppingEntry[] | null>;
   onCopy?: (text: string) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   const [lang, setLang] = useState<BringLanguage>("it");
+  const [loadedEntries, setLoadedEntries] = useState<CachedShoppingEntry[] | null>(
+    null
+  );
   const [toggledIndices, setToggledIndices] = useState<Record<number, boolean>>(
     {}
   );
   const [copied, setCopied] = useState(false);
+  const [isLoadingAI, startLoadTransition] = useTransition();
 
-  const items = useMemo(
-    () => buildBringShoppingList(rawIngredients, lang),
-    [rawIngredients, lang]
-  );
+  // Prefer server-passed fresh cache; otherwise use entries loaded on open.
+  const activeEntries = initialCachedEntries ?? loadedEntries;
+
+  const items = useMemo(() => {
+    if (activeEntries) {
+      return materializeCachedShoppingList(activeEntries, lang);
+    }
+    return buildBringShoppingList(rawIngredients, lang);
+  }, [activeEntries, rawIngredients, lang]);
 
   function isChecked(item: BringShoppingListItem): boolean {
     if (item.index in toggledIndices) {
@@ -84,6 +101,14 @@ export function BringExportDialog({
       setLang(readStoredLanguage());
       setToggledIndices({});
       setCopied(false);
+      if (!activeEntries && loadCachedEntries) {
+        startLoadTransition(async () => {
+          const entries = await loadCachedEntries();
+          if (entries) {
+            setLoadedEntries(entries);
+          }
+        });
+      }
     }
     setOpen(nextOpen);
   }
@@ -144,45 +169,55 @@ export function BringExportDialog({
         </div>
 
         {/* Scrollable checklist */}
-        <div className="overflow-y-auto max-h-[46vh] -mx-1 px-1 space-y-3">
-          {regularItems.length > 0 && (
-            <div className="space-y-1">
-              {regularItems.map((item) => (
-                <ChecklistRow
-                  key={item.index}
-                  item={item}
-                  checked={isChecked(item)}
-                  onToggle={() => toggleItem(item)}
-                />
-              ))}
-            </div>
-          )}
+        {isLoadingAI ? (
+          <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+            <Loader2Icon className="size-4 animate-spin" />
+            <span>Merging and cleaning ingredients...</span>
+          </div>
+        ) : (
+          <div className="overflow-y-auto max-h-[46vh] -mx-1 px-1 space-y-3">
+            {regularItems.length > 0 && (
+              <div className="space-y-1">
+                {regularItems.map((item) => (
+                  <ChecklistRow
+                    key={item.index}
+                    item={item}
+                    checked={isChecked(item)}
+                    onToggle={() => toggleItem(item)}
+                  />
+                ))}
+              </div>
+            )}
 
-          {pantryItems.length > 0 && (
-            <div className="pt-2 border-t space-y-1">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground px-2 pb-0.5">
-                Pantry (unchecked by default)
-              </p>
-              {pantryItems.map((item) => (
-                <ChecklistRow
-                  key={item.index}
-                  item={item}
-                  checked={isChecked(item)}
-                  onToggle={() => toggleItem(item)}
-                />
-              ))}
-            </div>
-          )}
-        </div>
+            {pantryItems.length > 0 && (
+              <div className="pt-2 border-t space-y-1">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground px-2 pb-0.5">
+                  Pantry (unchecked by default)
+                </p>
+                {pantryItems.map((item) => (
+                  <ChecklistRow
+                    key={item.index}
+                    item={item}
+                    checked={isChecked(item)}
+                    onToggle={() => toggleItem(item)}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Footer actions */}
         <div className="pt-2 border-t space-y-2">
           <p className="text-xs text-muted-foreground">
-            {selectedItems.length} of {items.length}{" "}
-            {items.length === 1 ? "item" : "items"} selected
+            {isLoadingAI
+              ? "Preparing list..."
+              : `${selectedItems.length} of ${items.length} ${
+                  items.length === 1 ? "item" : "items"
+                } selected`}
           </p>
           <div className="flex flex-col sm:flex-row gap-2">
-            {selectedItems.length > 0 ? (
+            {!isLoadingAI && selectedItems.length > 0 ? (
               <Button asChild className="flex-1">
                 <a href={bringUrl}>
                   <ExternalLinkIcon className="size-4 mr-1.5" />
@@ -198,7 +233,7 @@ export function BringExportDialog({
             <Button
               variant="outline"
               onClick={handleCopy}
-              disabled={selectedItems.length === 0}
+              disabled={isLoadingAI || selectedItems.length === 0}
             >
               {copied ? (
                 <>

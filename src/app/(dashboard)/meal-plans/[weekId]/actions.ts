@@ -1,9 +1,15 @@
 "use server";
 
+import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { fromWeekId } from "@/lib/weeks";
+import {
+  getOrGenerateMealPlanEntries,
+  refreshMealPlanShoppingListCache,
+} from "@/lib/ai-shopping-list-db";
+import type { CachedShoppingEntry } from "@/lib/ai-shopping-list-types";
 import { formatLastCooked } from "@/lib/meal-history";
 import { getLastCookedMapForUser } from "@/lib/meal-history-db";
 import {
@@ -89,6 +95,9 @@ export async function addRecipeToMealPlan(
     return { error: "Recipe already in this week's plan" };
   }
 
+  const userId = session.user.id;
+  after(() => refreshMealPlanShoppingListCache(userId, weekStart));
+
   revalidatePath(`/meal-plans/${weekId}`);
   revalidatePath("/meal-plans");
 
@@ -119,6 +128,9 @@ export async function removeRecipeFromMealPlan(
   await prisma.mealPlanItem.deleteMany({
     where: { mealPlanId: mealPlan.id, recipeId },
   });
+
+  const userId = session.user.id;
+  after(() => refreshMealPlanShoppingListCache(userId, weekStart));
 
   revalidatePath(`/meal-plans/${weekId}`);
   revalidatePath("/meal-plans");
@@ -376,8 +388,54 @@ export async function confirmSuggestedWeekAction(
     });
   }
 
+  after(() => refreshMealPlanShoppingListCache(userId, weekStart));
+
   revalidatePath(`/meal-plans/${weekId}`);
   revalidatePath("/meal-plans");
 
   return { success: true };
+}
+
+export async function getWeekShoppingListAction(
+  weekId: string
+): Promise<{ entries: CachedShoppingEntry[] | null } | { error: string }> {
+  const session = await auth();
+  if (!session?.user?.id) {
+    return { error: "Not authenticated" };
+  }
+
+  const weekStart = fromWeekId(weekId);
+  const mealPlan = await prisma.mealPlan.findUnique({
+    where: {
+      userId_weekStart: { userId: session.user.id, weekStart },
+    },
+    include: {
+      items: {
+        include: {
+          recipe: {
+            include: {
+              ingredients: { orderBy: { order: "asc" } },
+            },
+          },
+        },
+        orderBy: { order: "asc" },
+      },
+    },
+  });
+
+  if (!mealPlan) {
+    return { entries: [] };
+  }
+
+  const rawIngredients = mealPlan.items.flatMap(
+    (item) => item.recipe.ingredients
+  );
+  const entries = await getOrGenerateMealPlanEntries({
+    mealPlanId: mealPlan.id,
+    rawIngredients,
+    existingCache: mealPlan.shoppingListCache,
+    existingHash: mealPlan.shoppingListHash,
+  });
+
+  return { entries };
 }

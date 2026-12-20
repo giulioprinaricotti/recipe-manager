@@ -10,6 +10,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { TagBadge } from "@/components/tag-badge";
+import { getFreshCachedEntries } from "@/lib/ai-shopping-list-db";
 import { AddRecipeDialog } from "./add-recipe-dialog";
 import { RemoveRecipeButton } from "./remove-recipe-button";
 import { ShareWeekToBringButton } from "./share-week-to-bring-button";
@@ -57,6 +58,14 @@ export default async function MealPlanWeekPage({
   });
 
   const recipes = mealPlan?.items.map((i) => i.recipe) ?? [];
+  const rawIngredients = recipes.flatMap((r) => r.ingredients);
+  const initialCachedEntries = mealPlan
+    ? getFreshCachedEntries(
+        rawIngredients,
+        mealPlan.shoppingListCache,
+        mealPlan.shoppingListHash
+      )
+    : null;
 
   return (
     <div className="max-w-2xl mx-auto">
@@ -79,6 +88,7 @@ export default async function MealPlanWeekPage({
               weekId={weekId}
               userId={session!.user.id}
               recipes={recipes}
+              initialCachedEntries={initialCachedEntries}
             />
           )}
           <AddRecipeDialog weekId={weekId} />

@@ -14,6 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { ProteinType } from "@/lib/recipe-enrichment";
+import type { CachedShoppingEntry } from "@/lib/ai-shopping-list-types";
 import type {
   OverdueIngredient,
   OverdueIngredientRecipe,
@@ -49,6 +50,7 @@ export interface WeekSummary {
   shortRange: string;
   isPast: boolean;
   recipes: PlannedRecipeItem[];
+  cachedShoppingEntries: CachedShoppingEntry[] | null;
 }
 
 export interface RecentCookedItem {
@@ -207,6 +209,7 @@ export function MealPlansDashboard({
                     weekId={thisWeek.weekId}
                     userId={userId}
                     recipes={thisWeek.recipes}
+                    initialCachedEntries={thisWeek.cachedShoppingEntries}
                   />
                 )}
                 <AddRecipeDialog weekId={thisWeek.weekId} />
@@ -254,6 +257,7 @@ export function MealPlansDashboard({
                     weekId={nextWeek.weekId}
                     userId={userId}
                     recipes={nextWeek.recipes}
+                    initialCachedEntries={nextWeek.cachedShoppingEntries}
                   />
                 )}
                 <AddRecipeDialog weekId={nextWeek.weekId} />
@@ -411,6 +415,7 @@ export function MealPlansDashboard({
                     weekId={thisWeek.weekId}
                     userId={userId}
                     recipes={thisWeek.recipes}
+                    initialCachedEntries={thisWeek.cachedShoppingEntries}
                   />
                 )}
                 <Button variant="ghost" size="sm" asChild>
@@ -528,6 +533,7 @@ export function MealPlansDashboard({
                     weekId={nextWeek.weekId}
                     userId={userId}
                     recipes={nextWeek.recipes}
+                    initialCachedEntries={nextWeek.cachedShoppingEntries}
                   />
                 )}
                 <AddRecipeDialog weekId={nextWeek.weekId} />

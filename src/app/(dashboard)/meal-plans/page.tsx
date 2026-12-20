@@ -14,6 +14,7 @@ import {
   type ProteinType,
 } from "@/lib/recipe-enrichment";
 import { computeOverdueIngredients } from "@/lib/star-ingredients";
+import { getFreshCachedEntries } from "@/lib/ai-shopping-list-db";
 import { getTag } from "@/lib/tags";
 import {
   MealPlansDashboard,
@@ -114,12 +115,22 @@ export default async function MealPlansPage() {
       };
     });
 
+    const rawIngredients = recipes.flatMap((r) => r.ingredients);
+    const cachedShoppingEntries = plan
+      ? getFreshCachedEntries(
+          rawIngredients,
+          plan.shoppingListCache,
+          plan.shoppingListHash
+        )
+      : null;
+
     return {
       weekId: toWeekId(weekStart),
       label,
       shortRange: extractShortRange(label),
       isPast: weekStart.getTime() < currentWeekStart.getTime(),
       recipes,
+      cachedShoppingEntries,
     };
   }
 
