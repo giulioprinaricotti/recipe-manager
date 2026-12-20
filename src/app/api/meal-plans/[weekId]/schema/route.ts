@@ -3,7 +3,10 @@ import { prisma } from "@/lib/prisma";
 import { fromWeekId, formatWeekLabel } from "@/lib/weeks";
 import { formatIngredientLines } from "@/lib/ingredient-utils";
 import { aggregateIngredients } from "@/lib/ingredient-aggregator";
-import { translateIngredientName } from "@/lib/ingredient-translator";
+import {
+  parseBringLanguage,
+  translateIngredientName,
+} from "@/lib/ingredient-translator";
 
 export async function GET(
   req: NextRequest,
@@ -11,6 +14,7 @@ export async function GET(
 ) {
   const { weekId } = await params;
   const userId = req.nextUrl.searchParams.get("userId");
+  const lang = parseBringLanguage(req.nextUrl.searchParams.get("lang"));
 
   if (!userId) {
     return NextResponse.json({ error: "Missing userId" }, { status: 400 });
@@ -40,17 +44,17 @@ export async function GET(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  // Flatten ingredients across the week, normalise EN -> IT names so
-  // Bring! can match icons in the user's locale, then aggregate duplicates
-  // (same name + unit) into a single line, then format for Bring! /
-  // clipboard. Translation runs before aggregation so a recipe with
-  // "tomato" and another with "pomodoro" collapse to one line.
+  // Flatten ingredients across the week, normalise IT/FR/EN -> target locale
+  // so Bring! matches icons in the user's app language, then aggregate
+  // duplicates (same name + unit) into a single line, then format for Bring!.
+  // Translation runs before aggregation so "2 courgettes" + "1 zucchina"
+  // collapse into a single line.
   const rawIngredients = mealPlan.items.flatMap(
     (item) => item.recipe.ingredients
   );
   const translated = rawIngredients.map((it) => ({
     ...it,
-    name: translateIngredientName(it.name),
+    name: translateIngredientName(it.name, lang),
   }));
   const aggregated = aggregateIngredients(translated);
   const allIngredients = formatIngredientLines(aggregated);

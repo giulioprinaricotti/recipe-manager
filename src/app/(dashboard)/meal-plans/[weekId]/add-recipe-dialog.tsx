@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useTransition, useEffect, useCallback } from "react";
-import { PlusIcon, CheckIcon } from "lucide-react";
+import { useState, useTransition, useEffect, useMemo } from "react";
+import { PlusIcon, CheckIcon, SearchIcon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -12,50 +12,40 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { TagBadge } from "@/components/tag-badge";
-import { addRecipeToMealPlan, getRecipesForPicker } from "./actions";
-
-type PickerRecipe = {
-  id: string;
-  title: string;
-  imageUrl: string | null;
-  tags: string[];
-  alreadyAdded: boolean;
-};
+import { filterAndRankRecipes } from "@/lib/recipe-search";
+import {
+  addRecipeToMealPlan,
+  getRecipesForPicker,
+  type PickerRecipe,
+} from "./actions";
 
 export function AddRecipeDialog({ weekId }: { weekId: string }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [recipes, setRecipes] = useState<PickerRecipe[]>([]);
+  const [allRecipes, setAllRecipes] = useState<PickerRecipe[]>([]);
   const [addingId, setAddingId] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const [isLoadingRecipes, startLoadTransition] = useTransition();
 
-  const loadRecipes = useCallback(
-    (searchTerm: string) => {
-      startLoadTransition(async () => {
-        const result = await getRecipesForPicker(
-          weekId,
-          searchTerm || undefined
-        );
-        setRecipes(result.recipes);
-      });
-    },
-    [weekId]
-  );
-
   useEffect(() => {
     if (!open) return;
+    startLoadTransition(async () => {
+      const result = await getRecipesForPicker(weekId);
+      setAllRecipes(result.recipes);
+    });
+  }, [open, weekId]);
 
-    const timeout = setTimeout(() => loadRecipes(search), search ? 300 : 0);
-    return () => clearTimeout(timeout);
-  }, [open, search, loadRecipes]);
+  const filteredRecipes = useMemo(
+    () => filterAndRankRecipes(allRecipes, { query: search }),
+    [allRecipes, search]
+  );
 
   function handleAdd(recipeId: string) {
     setAddingId(recipeId);
     startTransition(async () => {
       const result = await addRecipeToMealPlan(weekId, recipeId);
       if ("success" in result) {
-        setRecipes((prev) =>
+        setAllRecipes((prev) =>
           prev.map((r) =>
             r.id === recipeId ? { ...r, alreadyAdded: true } : r
           )
@@ -77,23 +67,37 @@ export function AddRecipeDialog({ weekId }: { weekId: string }) {
         <DialogHeader>
           <DialogTitle>Add Recipe</DialogTitle>
         </DialogHeader>
-        <Input
-          placeholder="Search recipes..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+        <div className="relative">
+          <SearchIcon className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Input
+            placeholder="Search by dish or ingredient (IT / FR / EN)..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="pl-9 pr-9"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch("")}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              <XIcon className="size-4" />
+            </button>
+          )}
+        </div>
         <div className="overflow-y-auto max-h-[60vh] -mx-1 px-1">
           {isLoadingRecipes ? (
             <p className="text-sm text-muted-foreground py-8 text-center">
               Loading...
             </p>
-          ) : recipes.length === 0 ? (
+          ) : filteredRecipes.length === 0 ? (
             <p className="text-sm text-muted-foreground py-8 text-center">
               {search ? "No recipes match your search." : "No recipes yet."}
             </p>
           ) : (
             <div className="space-y-1">
-              {recipes.map((recipe) => (
+              {filteredRecipes.map(({ recipe, matchedIngredients }) => (
                 <div
                   key={recipe.id}
                   className="flex items-center gap-3 rounded-md p-2 hover:bg-muted/50"
@@ -113,8 +117,14 @@ export function AddRecipeDialog({ weekId }: { weekId: string }) {
                     <p className="text-sm font-medium truncate">
                       {recipe.title}
                     </p>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      {recipe.lastCookedLabel}
+                      {search.trim() && matchedIngredients.length > 0 && (
+                        <> · {matchedIngredients.slice(0, 2).join(", ")}</>
+                      )}
+                    </p>
                     {recipe.tags.length > 0 && (
-                      <div className="flex gap-1 mt-0.5">
+                      <div className="flex flex-wrap gap-1 mt-0.5">
                         {recipe.tags.slice(0, 3).map((slug) => (
                           <TagBadge key={slug} slug={slug} />
                         ))}

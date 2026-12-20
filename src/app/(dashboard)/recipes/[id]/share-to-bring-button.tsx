@@ -1,7 +1,11 @@
 "use client";
 
-import { getBringDeeplink, generateShareData } from "@/lib/bring";
-import { Button } from "@/components/ui/button";
+import { BringExportDialog } from "@/components/bring-export-dialog";
+import { getBringDeeplink, formatIngredientsForBring } from "@/lib/bring";
+import {
+  translateIngredientName,
+  type BringLanguage,
+} from "@/lib/ingredient-translator";
 
 interface Ingredient {
   name: string;
@@ -22,29 +26,36 @@ export function ShareTooBringButton({
   ingredients: Ingredient[];
   servings: number | null;
 }) {
-  function handleBringClick(e: React.MouseEvent<HTMLAnchorElement>) {
-    const schemaUrl = `${window.location.origin}/api/recipes/${recipeId}/schema`;
-    e.currentTarget.href = getBringDeeplink(schemaUrl, servings);
+  function buildBringUrl(lang: BringLanguage): string {
+    const schemaUrl = `${window.location.origin}/api/recipes/${recipeId}/schema?lang=${lang}`;
+    return getBringDeeplink(schemaUrl, servings);
   }
 
-  async function handleFallback() {
-    const shareData = generateShareData(recipeTitle, ingredients);
+  function buildClipboardText(lang: BringLanguage): string {
+    const translated = ingredients.map((it) => ({
+      ...it,
+      name: translateIngredientName(it.name, lang),
+    }));
+    return formatIngredientsForBring(translated);
+  }
+
+  async function handleCopyOrShare(text: string) {
+    const shareData: ShareData = {
+      title: `Shopping list for ${recipeTitle}`,
+      text,
+    };
     if (navigator.canShare?.(shareData)) {
       await navigator.share(shareData);
     } else {
-      await navigator.clipboard.writeText(shareData.text ?? "");
-      alert("Ingredients copied to clipboard!");
+      await navigator.clipboard.writeText(text);
     }
   }
 
   return (
-    <div className="flex gap-2">
-      <Button variant="outline" size="sm" asChild>
-        <a href="#" onClick={handleBringClick}>Add to Bring</a>
-      </Button>
-      <Button variant="ghost" size="sm" onClick={handleFallback}>
-        Copy list
-      </Button>
-    </div>
+    <BringExportDialog
+      buildBringUrl={buildBringUrl}
+      buildClipboardText={buildClipboardText}
+      onCopy={handleCopyOrShare}
+    />
   );
 }

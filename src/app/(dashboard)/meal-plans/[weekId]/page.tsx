@@ -13,6 +13,7 @@ import { TagBadge } from "@/components/tag-badge";
 import { AddRecipeDialog } from "./add-recipe-dialog";
 import { RemoveRecipeButton } from "./remove-recipe-button";
 import { ShareWeekToBringButton } from "./share-week-to-bring-button";
+import { SuggestWeekPanel } from "./suggest-week-panel";
 
 export default async function MealPlanWeekPage({
   params,
@@ -85,12 +86,7 @@ export default async function MealPlanWeekPage({
       </div>
 
       {recipes.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-24 text-center">
-          <h2 className="text-2xl font-semibold">No recipes planned</h2>
-          <p className="mt-2 text-muted-foreground">
-            Add some recipes to plan your meals for this week.
-          </p>
-        </div>
+        <SuggestWeekPanel weekId={weekId} />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2">
           {recipes.map((recipe) => (

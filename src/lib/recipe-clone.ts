@@ -33,6 +33,9 @@ export async function cloneRecipeForUser(
       prepTime: source.prepTime,
       cookTime: source.cookTime,
       tags: source.tags,
+      searchIndex: source.searchIndex,
+      proteinType: source.proteinType,
+      dishCategory: source.dishCategory,
       clonedFromId: source.id,
       ingredients: {
         create: source.ingredients.map((ing) => ({

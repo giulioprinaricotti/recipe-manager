@@ -1,8 +1,10 @@
 "use server";
 
+import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { enrichAndPersistRecipe } from "@/lib/recipe-enrichment-db";
 import { RECIPE_TAGS, type TagSlug } from "@/lib/tags";
 import type { RecipeContentData } from "../new/types";
 
@@ -32,6 +34,8 @@ export async function updateRecipeTags(
     where: { id: recipeId },
     data: { tags: sanitised },
   });
+
+  after(() => enrichAndPersistRecipe(recipeId));
 
   revalidatePath(`/recipes/${recipeId}`);
   revalidatePath("/recipes");
@@ -84,7 +88,10 @@ export async function updateRecipeContent(
     ),
   ]);
 
+  after(() => enrichAndPersistRecipe(recipeId));
+
   revalidatePath(`/recipes/${recipeId}`);
+  revalidatePath("/recipes");
 
   return undefined;
 }
@@ -149,6 +156,8 @@ export async function updateRecipeTitle(
     where: { id: recipeId },
     data: { title: trimmed },
   });
+
+  after(() => enrichAndPersistRecipe(recipeId));
 
   revalidatePath(`/recipes/${recipeId}`);
   revalidatePath("/recipes");

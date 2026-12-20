@@ -32,7 +32,10 @@ model Recipe {
   servings    Int?
   prepTime    Int?
   cookTime    Int?
-  tags        String[]
+  tags         String[]
+  searchIndex  String?       @db.Text
+  proteinType  String?
+  dishCategory String?
   clonedFromId String?
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt

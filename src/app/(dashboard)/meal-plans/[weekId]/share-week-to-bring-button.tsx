@@ -1,7 +1,12 @@
 "use client";
 
-import { Button } from "@/components/ui/button";
+import { BringExportDialog } from "@/components/bring-export-dialog";
 import { getBringDeeplink, formatIngredientsForBring } from "@/lib/bring";
+import { aggregateIngredients } from "@/lib/ingredient-aggregator";
+import {
+  translateIngredientName,
+  type BringLanguage,
+} from "@/lib/ingredient-translator";
 
 interface Ingredient {
   name: string;
@@ -25,33 +30,26 @@ export function ShareWeekToBringButton({
   userId: string;
   recipes: Recipe[];
 }) {
-  function handleBringClick(e: React.MouseEvent<HTMLAnchorElement>) {
-    const schemaUrl = `${window.location.origin}/api/meal-plans/${weekId}/schema?userId=${userId}`;
-    e.currentTarget.href = getBringDeeplink(schemaUrl);
+  function buildBringUrl(lang: BringLanguage): string {
+    const schemaUrl = `${window.location.origin}/api/meal-plans/${weekId}/schema?userId=${userId}&lang=${lang}`;
+    return getBringDeeplink(schemaUrl);
   }
 
-  async function handleFallback() {
-    const text = recipes
-      .map(
-        (recipe) =>
-          `# ${recipe.title}\n${formatIngredientsForBring(recipe.ingredients)}`
-      )
-      .join("\n\n");
-
-    await navigator.clipboard.writeText(text);
-    alert("Shopping list copied to clipboard!");
+  function buildClipboardText(lang: BringLanguage): string {
+    const translated = recipes.flatMap((recipe) =>
+      recipe.ingredients.map((it) => ({
+        ...it,
+        name: translateIngredientName(it.name, lang),
+      }))
+    );
+    const aggregated = aggregateIngredients(translated);
+    return formatIngredientsForBring(aggregated);
   }
 
   return (
-    <div className="flex gap-2">
-      <Button variant="outline" size="sm" asChild>
-        <a href="#" onClick={handleBringClick}>
-          Add to Bring
-        </a>
-      </Button>
-      <Button variant="ghost" size="sm" onClick={handleFallback}>
-        Copy list
-      </Button>
-    </div>
+    <BringExportDialog
+      buildBringUrl={buildBringUrl}
+      buildClipboardText={buildClipboardText}
+    />
   );
 }

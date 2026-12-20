@@ -134,3 +134,32 @@ describe("translateIngredientName — IT alias canonicalization", () => {
     expect(translateIngredientName("pepe")).toBe("pepe nero");
   });
 });
+
+describe("translateIngredientName — trilingual IT / FR / EN support", () => {
+  it("translates French ingredients to Italian", () => {
+    expect(translateIngredientName("potimarron", "it")).toBe("zucca");
+    expect(translateIngredientName("poireaux", "it")).toBe("porri");
+    expect(translateIngredientName("courgettes", "it")).toBe("zucchine");
+    expect(translateIngredientName("échalote", "it")).toBe("scalogno");
+    expect(translateIngredientName("echalote", "it")).toBe("scalogno");
+    expect(translateIngredientName("carottes râpées", "it")).toBe("carote");
+  });
+
+  it("translates Italian and English ingredients to French", () => {
+    expect(translateIngredientName("zucchine", "fr")).toBe("courgettes");
+    expect(translateIngredientName("zucca", "fr")).toBe("potimarron");
+    expect(translateIngredientName("garlic clove", "fr")).toBe("gousse d'ail");
+    expect(translateIngredientName("chicken breast", "fr")).toBe("blanc de poulet");
+    expect(translateIngredientName("uova", "fr")).toBe("œufs");
+  });
+
+  it("translates Italian and French ingredients to English", () => {
+    expect(translateIngredientName("melanzane", "en")).toBe("eggplants");
+    expect(translateIngredientName("poireaux", "en")).toBe("leeks");
+    expect(translateIngredientName("oignon rouge", "en")).toBe("red onion");
+  });
+
+  it("preserves meaningful Italian varieties without collapsing them", () => {
+    expect(translateIngredientName("cipolla bianca", "it")).toBe("cipolla bianca");
+  });
+});

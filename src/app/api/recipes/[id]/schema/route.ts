@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { formatIngredientLines } from "@/lib/ingredient-utils";
+import {
+  parseBringLanguage,
+  translateIngredientName,
+} from "@/lib/ingredient-translator";
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  const langParam = req.nextUrl.searchParams.get("lang");
+  const lang = langParam ? parseBringLanguage(langParam) : null;
 
   const recipe = await prisma.recipe.findUnique({
     where: { id },
@@ -20,6 +26,13 @@ export async function GET(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  const ingredientsForBring = lang
+    ? recipe.ingredients.map((it) => ({
+        ...it,
+        name: translateIngredientName(it.name, lang),
+      }))
+    : recipe.ingredients;
+
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "Recipe",
@@ -29,7 +42,7 @@ export async function GET(
     ...(recipe.servings && { recipeYield: String(recipe.servings) }),
     ...(recipe.prepTime && { prepTime: `PT${recipe.prepTime}M` }),
     ...(recipe.cookTime && { cookTime: `PT${recipe.cookTime}M` }),
-    recipeIngredient: formatIngredientLines(recipe.ingredients),
+    recipeIngredient: formatIngredientLines(ingredientsForBring),
     recipeInstructions: recipe.instructions.map((step) => ({
       "@type": "HowToStep",
       text: step.description,

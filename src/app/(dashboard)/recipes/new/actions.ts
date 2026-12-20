@@ -1,8 +1,11 @@
 "use server";
 
+import { after } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { parseIngredient } from "@/lib/ingredient-parser";
+import { buildFallbackEnrichment } from "@/lib/recipe-enrichment";
+import { enrichAndPersistRecipe } from "@/lib/recipe-enrichment-db";
 import { scrapeRecipe, type ScrapedRecipe } from "@/lib/recipe-scraper";
 import { UnsafeUrlError } from "@/lib/safe-fetch";
 import { fetchInstagramCaption, isInstagramPostUrl } from "@/lib/instagram-caption";
@@ -135,6 +138,17 @@ export async function saveScrapedRecipe(
     return { error: "Not authenticated" };
   }
 
+  const parsedIngredients = recipe.ingredients.map((raw, i) => {
+    const { name, quantity, unit } = parseIngredient(raw);
+    return { name, quantity, unit, order: i, optional: false, alternativeGroupId: null };
+  });
+  const fallback = buildFallbackEnrichment({
+    title: recipe.title,
+    description: recipe.description,
+    ingredients: parsedIngredients.map((ing) => ing.name),
+    tags: [],
+  });
+
   const created = await prisma.recipe.create({
     data: {
       userId: session.user.id,
@@ -145,11 +159,11 @@ export async function saveScrapedRecipe(
       servings: recipe.servings,
       prepTime: recipe.prepTime,
       cookTime: recipe.cookTime,
+      searchIndex: fallback.searchIndex,
+      proteinType: fallback.proteinType,
+      dishCategory: fallback.dishCategory,
       ingredients: {
-        create: recipe.ingredients.map((raw, i) => {
-          const { name, quantity, unit } = parseIngredient(raw);
-          return { name, quantity, unit, order: i, optional: false, alternativeGroupId: null };
-        }),
+        create: parsedIngredients,
       },
       instructions: {
         create: recipe.instructions.map((description, i) => ({
@@ -159,6 +173,8 @@ export async function saveScrapedRecipe(
       },
     },
   });
+
+  after(() => enrichAndPersistRecipe(created.id));
 
   return { id: created.id };
 }
@@ -196,6 +212,22 @@ export async function saveEditedRecipe(
     return { error: "Recipe title is required" };
   }
 
+  const validTags = (recipe.tags ?? []).filter((slug) => getTag(slug));
+  const cleanedIngredients = recipe.ingredients.map((ing, i) => ({
+    name: ing.name.trim(),
+    quantity: ing.quantity.trim() || null,
+    unit: ing.unit.trim() || null,
+    order: i,
+    optional: ing.optional,
+    alternativeGroupId: ing.alternativeGroupId,
+  }));
+  const fallback = buildFallbackEnrichment({
+    title: recipe.title,
+    description: recipe.description,
+    ingredients: cleanedIngredients.map((ing) => ing.name),
+    tags: validTags,
+  });
+
   const created = await prisma.recipe.create({
     data: {
       userId: session.user.id,
@@ -207,16 +239,12 @@ export async function saveEditedRecipe(
       servings: recipe.servings,
       prepTime: recipe.prepTime,
       cookTime: recipe.cookTime,
-      tags: (recipe.tags ?? []).filter((slug) => getTag(slug)),
+      tags: validTags,
+      searchIndex: fallback.searchIndex,
+      proteinType: fallback.proteinType,
+      dishCategory: fallback.dishCategory,
       ingredients: {
-        create: recipe.ingredients.map((ing, i) => ({
-          name: ing.name.trim(),
-          quantity: ing.quantity.trim() || null,
-          unit: ing.unit.trim() || null,
-          order: i,
-          optional: ing.optional,
-          alternativeGroupId: ing.alternativeGroupId,
-        })),
+        create: cleanedIngredients,
       },
       instructions: {
         create: recipe.instructions.map((step, i) => ({
@@ -226,6 +254,8 @@ export async function saveEditedRecipe(
       },
     },
   });
+
+  after(() => enrichAndPersistRecipe(created.id));
 
   return { id: created.id };
 }
