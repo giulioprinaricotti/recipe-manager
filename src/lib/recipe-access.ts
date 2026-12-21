@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/prisma";
+import { prisma } from "./prisma";
 
 /**
  * Recipes are private to their owner. Legacy Favourite rows (from when

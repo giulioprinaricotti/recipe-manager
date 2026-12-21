@@ -13,15 +13,14 @@ import type { CachedShoppingEntry } from "@/lib/ai-shopping-list-types";
 import { formatLastCooked } from "@/lib/meal-history";
 import { getLastCookedMapForUser } from "@/lib/meal-history-db";
 import {
-  inferProteinTypeHeuristic,
-  isProteinType,
-  type ProteinType,
-} from "@/lib/recipe-enrichment";
-import {
-  suggestReplacement,
-  suggestWeek,
-  type SuggestCandidate,
-} from "@/lib/suggest-week";
+  addRecipeToUserMealPlan,
+  removeRecipeFromUserMealPlan,
+  suggestWeekForUser,
+  swapSuggestedRecipeForUser,
+  type SuggestedRecipeDTO,
+} from "@/lib/meal-plan-service";
+
+export type { SuggestedRecipeDTO };
 
 export interface PickerRecipe {
   id: string;
@@ -37,19 +36,6 @@ export interface PickerRecipe {
   alreadyAdded: boolean;
 }
 
-export interface SuggestedRecipeDTO {
-  id: string;
-  title: string;
-  description: string | null;
-  imageUrl: string | null;
-  prepTime: number | null;
-  cookTime: number | null;
-  servings: number | null;
-  tags: string[];
-  proteinType: ProteinType;
-  lastCookedLabel: string;
-}
-
 export async function addRecipeToMealPlan(
   weekId: string,
   recipeId: string
@@ -59,44 +45,13 @@ export async function addRecipeToMealPlan(
     return { error: "Not authenticated" };
   }
 
-  const weekStart = fromWeekId(weekId);
-
-  const recipe = await prisma.recipe.findUnique({
-    where: { id: recipeId, userId: session.user.id },
-    select: { id: true },
-  });
-  if (!recipe) {
-    return { error: "Recipe not found" };
-  }
-
-  const mealPlan = await prisma.mealPlan.upsert({
-    where: {
-      userId_weekStart: { userId: session.user.id, weekStart },
-    },
-    create: { userId: session.user.id, weekStart },
-    update: {},
-  });
-
-  const lastItem = await prisma.mealPlanItem.findFirst({
-    where: { mealPlanId: mealPlan.id },
-    orderBy: { order: "desc" },
-    select: { order: true },
-  });
-
-  try {
-    await prisma.mealPlanItem.create({
-      data: {
-        mealPlanId: mealPlan.id,
-        recipeId,
-        order: (lastItem?.order ?? -1) + 1,
-      },
-    });
-  } catch {
-    return { error: "Recipe already in this week's plan" };
+  const result = await addRecipeToUserMealPlan(session.user.id, weekId, recipeId);
+  if ("error" in result) {
+    return result;
   }
 
   const userId = session.user.id;
-  after(() => refreshMealPlanShoppingListCache(userId, weekStart));
+  after(() => refreshMealPlanShoppingListCache(userId, result.weekStart));
 
   revalidatePath(`/meal-plans/${weekId}`);
   revalidatePath("/meal-plans");
@@ -113,24 +68,17 @@ export async function removeRecipeFromMealPlan(
     return { error: "Not authenticated" };
   }
 
-  const weekStart = fromWeekId(weekId);
-
-  const mealPlan = await prisma.mealPlan.findUnique({
-    where: {
-      userId_weekStart: { userId: session.user.id, weekStart },
-    },
-    select: { id: true },
-  });
-  if (!mealPlan) {
-    return { error: "Meal plan not found" };
+  const result = await removeRecipeFromUserMealPlan(
+    session.user.id,
+    weekId,
+    recipeId
+  );
+  if ("error" in result) {
+    return result;
   }
 
-  await prisma.mealPlanItem.deleteMany({
-    where: { mealPlanId: mealPlan.id, recipeId },
-  });
-
   const userId = session.user.id;
-  after(() => refreshMealPlanShoppingListCache(userId, weekStart));
+  after(() => refreshMealPlanShoppingListCache(userId, result.weekStart));
 
   revalidatePath(`/meal-plans/${weekId}`);
   revalidatePath("/meal-plans");
@@ -195,76 +143,6 @@ export async function getRecipesForPicker(
   };
 }
 
-async function loadSuggestionContext(userId: string) {
-  const now = new Date();
-  const [recipes, favourites, lastCookedMap] = await Promise.all([
-    prisma.recipe.findMany({
-      where: { userId },
-      select: {
-        id: true,
-        title: true,
-        description: true,
-        imageUrl: true,
-        prepTime: true,
-        cookTime: true,
-        servings: true,
-        tags: true,
-        proteinType: true,
-        dishCategory: true,
-        ingredients: {
-          orderBy: { order: "asc" },
-          select: { name: true },
-        },
-      },
-    }),
-    prisma.favourite.findMany({
-      where: { userId },
-      select: { recipeId: true },
-    }),
-    getLastCookedMapForUser(userId, now),
-  ]);
-
-  const favouriteIds = new Set(favourites.map((f) => f.recipeId));
-  const dtoById = new Map<string, SuggestedRecipeDTO>();
-  const candidates: SuggestCandidate[] = [];
-
-  for (const r of recipes) {
-    const ingredientNames = r.ingredients.map((i) => i.name);
-    const proteinType: ProteinType = isProteinType(r.proteinType)
-      ? r.proteinType
-      : inferProteinTypeHeuristic(r.tags, ingredientNames, r.title);
-    const lastCooked = lastCookedMap.get(r.id) ?? null;
-
-    candidates.push({
-      id: r.id,
-      title: r.title,
-      tags: r.tags,
-      ingredients: ingredientNames,
-      prepTime: r.prepTime,
-      cookTime: r.cookTime,
-      proteinType,
-      dishCategory: r.dishCategory,
-      lastCooked,
-      isFavourite: favouriteIds.has(r.id),
-    });
-
-    dtoById.set(r.id, {
-      id: r.id,
-      title: r.title,
-      description: r.description,
-      imageUrl: r.imageUrl,
-      prepTime: r.prepTime,
-      cookTime: r.cookTime,
-      servings: r.servings,
-      tags: r.tags,
-      proteinType,
-      lastCookedLabel: formatLastCooked(lastCooked, now),
-    });
-  }
-
-  return { candidates, dtoById };
-}
-
 export async function suggestWeekAction(
   weekId: string,
   options?: {
@@ -282,26 +160,14 @@ export async function suggestWeekAction(
     return { error: "Not authenticated" };
   }
 
-  const weekStart = fromWeekId(weekId);
-  const { candidates, dtoById } = await loadSuggestionContext(session.user.id);
-
-  const count = Math.min(Math.max(options?.count ?? 4, 1), 7);
-  const maxMeat = options?.maxMeat === undefined ? 1 : options.maxMeat;
-  const maxIntense = options?.maxIntense === undefined ? 1 : options.maxIntense;
-
-  const chosen = suggestWeek(candidates, {
-    weekStart,
-    count,
-    maxMeat,
-    maxIntense,
-    excludeIds: options?.excludeIds,
-  });
+  const result = await suggestWeekForUser(session.user.id, weekId, options);
+  if ("error" in result) {
+    return result;
+  }
 
   return {
-    recipes: chosen
-      .map((c) => dtoById.get(c.id))
-      .filter((r): r is SuggestedRecipeDTO => Boolean(r)),
-    totalCatalogCount: candidates.length,
+    recipes: result.recipes,
+    totalCatalogCount: result.totalCatalogCount,
   };
 }
 
@@ -319,23 +185,7 @@ export async function swapSuggestedRecipeAction(
     return { error: "Not authenticated" };
   }
 
-  const weekStart = fromWeekId(weekId);
-  const { candidates, dtoById } = await loadSuggestionContext(session.user.id);
-
-  const pinnedSet = new Set(params.pinnedIds);
-  const pinned = candidates.filter((c) => pinnedSet.has(c.id));
-
-  const replacement = suggestReplacement(candidates, {
-    weekStart,
-    pinned,
-    excludeIds: params.excludeIds,
-    maxMeat: params.maxMeat === undefined ? 1 : params.maxMeat,
-    maxIntense: params.maxIntense === undefined ? 1 : params.maxIntense,
-  });
-
-  return {
-    recipe: replacement ? (dtoById.get(replacement.id) ?? null) : null,
-  };
+  return swapSuggestedRecipeForUser(session.user.id, weekId, params);
 }
 
 export async function confirmSuggestedWeekAction(

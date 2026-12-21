@@ -45,6 +45,12 @@ export default async function DashboardLayout({
               </Link>
             )}
             <Link
+              href="/settings"
+              className="hidden text-sm text-muted-foreground hover:text-foreground md:inline"
+            >
+              Settings
+            </Link>
+            <Link
               href="/how-it-works"
               className="hidden text-sm text-muted-foreground hover:text-foreground md:inline"
             >

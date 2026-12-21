@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,11 +14,6 @@ import { SignOutButton } from "./sign-out-button";
 
 export function MobileNav({ userName, isAdmin }: { userName: string | null | undefined; isAdmin?: boolean }) {
   const [open, setOpen] = useState(false);
-  const pathname = usePathname();
-
-  useEffect(() => {
-    setOpen(false);
-  }, [pathname]);
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -39,12 +33,14 @@ export function MobileNav({ userName, isAdmin }: { userName: string | null | und
         <nav className="flex flex-col gap-2 px-4">
           <Link
             href="/recipes"
+            onClick={() => setOpen(false)}
             className="rounded-md px-3 py-2 text-sm font-medium hover:bg-accent"
           >
             Recipes
           </Link>
           <Link
             href="/meal-plans"
+            onClick={() => setOpen(false)}
             className="rounded-md px-3 py-2 text-sm font-medium hover:bg-accent"
           >
             Meal Plans
@@ -52,13 +48,22 @@ export function MobileNav({ userName, isAdmin }: { userName: string | null | und
           {isAdmin && (
             <Link
               href="/invite"
+              onClick={() => setOpen(false)}
               className="rounded-md px-3 py-2 text-sm font-medium hover:bg-accent"
             >
               Invite
             </Link>
           )}
           <Link
+            href="/settings"
+            onClick={() => setOpen(false)}
+            className="rounded-md px-3 py-2 text-sm font-medium hover:bg-accent"
+          >
+            Settings
+          </Link>
+          <Link
             href="/how-it-works"
+            onClick={() => setOpen(false)}
             className="rounded-md px-3 py-2 text-sm font-medium hover:bg-accent"
           >
             How It Works

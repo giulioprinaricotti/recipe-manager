@@ -5,10 +5,8 @@ import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { enrichAndPersistRecipe } from "@/lib/recipe-enrichment-db";
-import { RECIPE_TAGS, type TagSlug } from "@/lib/tags";
+import { updateUserRecipeTags } from "@/lib/recipe-service";
 import type { RecipeContentData } from "../new/types";
-
-const VALID_SLUGS = new Set<string>(RECIPE_TAGS.map((t) => t.slug));
 
 export async function updateRecipeTags(
   recipeId: string,
@@ -19,21 +17,10 @@ export async function updateRecipeTags(
     return { error: "Not authenticated" };
   }
 
-  const sanitised = tags.filter((t): t is TagSlug => VALID_SLUGS.has(t));
-
-  const recipe = await prisma.recipe.findUnique({
-    where: { id: recipeId, userId: session.user.id },
-    select: { id: true },
-  });
-
-  if (!recipe) {
-    return { error: "Recipe not found" };
+  const result = await updateUserRecipeTags(session.user.id, recipeId, tags);
+  if ("error" in result) {
+    return result;
   }
-
-  await prisma.recipe.update({
-    where: { id: recipeId },
-    data: { tags: sanitised },
-  });
 
   after(() => enrichAndPersistRecipe(recipeId));
 

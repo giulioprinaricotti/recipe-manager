@@ -4,10 +4,12 @@ import { after } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { parseIngredient } from "@/lib/ingredient-parser";
-import { buildFallbackEnrichment } from "@/lib/recipe-enrichment";
 import { enrichAndPersistRecipe } from "@/lib/recipe-enrichment-db";
-import { scrapeRecipe, type ScrapedRecipe } from "@/lib/recipe-scraper";
-import { UnsafeUrlError } from "@/lib/safe-fetch";
+import type { ScrapedRecipe } from "@/lib/recipe-scraper";
+import {
+  createUserRecipe,
+  scrapeAndCleanRecipeUrl,
+} from "@/lib/recipe-service";
 import { fetchInstagramCaption, isInstagramPostUrl } from "@/lib/instagram-caption";
 import { consumeTextImportQuota } from "@/lib/import-usage";
 import {
@@ -25,7 +27,7 @@ import {
   type IngredientSuggestionDiff,
   type RawIngredientRow,
 } from "@/lib/ingredient-cleaner";
-import { getTag, type TagSlug } from "@/lib/tags";
+import type { TagSlug } from "@/lib/tags";
 import type { EditedRecipePayload } from "./types";
 
 /** A draft from a link: URL scrapes may include Haiku-cleaned rows & tags. */
@@ -47,46 +49,11 @@ export async function scrapeRecipeAction(
     return { error: "Not authenticated" };
   }
 
-  try {
-    const normalizedUrl = /^https?:\/\//i.test(url) ? url : `https://${url}`;
-    if (isInstagramPostUrl(normalizedUrl)) {
-      return await importInstagramPost(session.user.id, normalizedUrl);
-    }
-    const data = await scrapeRecipe(normalizedUrl);
-    if (!data) {
-      return { error: "No recipe data found at this URL. The site may not use structured recipe markup." };
-    }
-
-    // Best-effort Haiku cleanup for scraped ingredients + tag suggestions;
-    // falls back transparently to regex parsing if unavailable.
-    if (isIngredientCleanerEnabled() && data.ingredients.length > 0) {
-      const parsed = data.ingredients.map((raw) => parseIngredient(raw));
-      const cleaned = await cleanRecipeIngredientsWithAI({
-        title: data.title,
-        ingredients: parsed,
-        instructions: data.instructions,
-        suggestTags: true,
-      });
-      if (cleaned) {
-        return {
-          data: {
-            ...data,
-            structuredIngredients: cleaned.ingredients,
-            tags: cleaned.tags,
-          },
-        };
-      }
-    }
-
-    return { data };
-  } catch (err) {
-    if (err instanceof UnsafeUrlError) return { error: err.message };
-    if (err instanceof Error && err.name === "TimeoutError") {
-      return { error: "The site took too long to respond." };
-    }
-    const message = err instanceof Error ? err.message : "Failed to fetch URL";
-    return { error: message };
+  const normalizedUrl = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+  if (isInstagramPostUrl(normalizedUrl)) {
+    return await importInstagramPost(session.user.id, normalizedUrl);
   }
+  return scrapeAndCleanRecipeUrl(normalizedUrl);
 }
 
 const TEXT_IMPORT_ERRORS: Record<ExtractionFailure, string> = {
@@ -171,45 +138,23 @@ export async function saveScrapedRecipe(
     return { error: "Not authenticated" };
   }
 
-  const parsedIngredients = recipe.ingredients.map((raw, i) => {
-    const { name, quantity, unit } = parseIngredient(raw);
-    return { name, quantity, unit, order: i, optional: false, alternativeGroupId: null };
-  });
-  const fallback = buildFallbackEnrichment({
+  const parsedIngredients = recipe.ingredients.map((raw) => parseIngredient(raw));
+  const created = await createUserRecipe(session.user.id, {
     title: recipe.title,
     description: recipe.description,
-    ingredients: parsedIngredients.map((ing) => ing.name),
-    tags: [],
+    sourceUrl: recipe.sourceUrl,
+    imageUrl: recipe.imageUrl,
+    servings: recipe.servings,
+    prepTime: recipe.prepTime,
+    cookTime: recipe.cookTime,
+    ingredients: parsedIngredients,
+    instructions: recipe.instructions,
   });
+  if ("error" in created) return created;
 
-  const created = await prisma.recipe.create({
-    data: {
-      userId: session.user.id,
-      title: recipe.title,
-      description: recipe.description,
-      sourceUrl: recipe.sourceUrl,
-      imageUrl: recipe.imageUrl,
-      servings: recipe.servings,
-      prepTime: recipe.prepTime,
-      cookTime: recipe.cookTime,
-      searchIndex: fallback.searchIndex,
-      proteinType: fallback.proteinType,
-      dishCategory: fallback.dishCategory,
-      ingredients: {
-        create: parsedIngredients,
-      },
-      instructions: {
-        create: recipe.instructions.map((description, i) => ({
-          stepNumber: i + 1,
-          description,
-        })),
-      },
-    },
-  });
+  after(() => enrichAndPersistRecipe(created.recipe.id));
 
-  after(() => enrichAndPersistRecipe(created.id));
-
-  return { id: created.id };
+  return { id: created.recipe.id };
 }
 
 export async function searchIngredientNames(
@@ -241,56 +186,24 @@ export async function saveEditedRecipe(
     return { error: "Not authenticated" };
   }
 
-  if (!recipe.title.trim()) {
-    return { error: "Recipe title is required" };
-  }
-
-  const validTags = (recipe.tags ?? []).filter((slug) => getTag(slug));
-  const cleanedIngredients = recipe.ingredients.map((ing, i) => ({
-    name: ing.name.trim(),
-    quantity: ing.quantity.trim() || null,
-    unit: ing.unit.trim() || null,
-    order: i,
-    optional: ing.optional,
-    alternativeGroupId: ing.alternativeGroupId,
-  }));
-  const fallback = buildFallbackEnrichment({
+  const created = await createUserRecipe(session.user.id, {
     title: recipe.title,
     description: recipe.description,
-    ingredients: cleanedIngredients.map((ing) => ing.name),
-    tags: validTags,
+    sourceUrl: recipe.sourceUrl,
+    imageUrl: recipe.imageUrl,
+    imageAttribution: recipe.imageAttribution,
+    servings: recipe.servings,
+    prepTime: recipe.prepTime,
+    cookTime: recipe.cookTime,
+    tags: recipe.tags,
+    ingredients: recipe.ingredients,
+    instructions: recipe.instructions.map((step) => step.description),
   });
+  if ("error" in created) return created;
 
-  const created = await prisma.recipe.create({
-    data: {
-      userId: session.user.id,
-      title: recipe.title,
-      description: recipe.description,
-      sourceUrl: recipe.sourceUrl,
-      imageUrl: recipe.imageUrl,
-      imageAttribution: recipe.imageAttribution,
-      servings: recipe.servings,
-      prepTime: recipe.prepTime,
-      cookTime: recipe.cookTime,
-      tags: validTags,
-      searchIndex: fallback.searchIndex,
-      proteinType: fallback.proteinType,
-      dishCategory: fallback.dishCategory,
-      ingredients: {
-        create: cleanedIngredients,
-      },
-      instructions: {
-        create: recipe.instructions.map((step, i) => ({
-          stepNumber: i + 1,
-          description: step.description,
-        })),
-      },
-    },
-  });
+  after(() => enrichAndPersistRecipe(created.recipe.id));
 
-  after(() => enrichAndPersistRecipe(created.id));
-
-  return { id: created.id };
+  return { id: created.recipe.id };
 }
 
 export async function suggestIngredientCleanupsAction(

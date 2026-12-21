@@ -50,6 +50,10 @@ The site is an installable web app (`/manifest.webmanifest`). On Android, open i
 
 Pasting an Instagram link in the "From URL" field works the same way. The share menu needs you to be signed in already; after a sign-in the shared content is not kept.
 
+### Claude & MCP integration
+
+Connect Claude (`claude.ai` web/mobile via OAuth 2.1, or Claude Desktop / Claude Code / T3 Code via a personal `df_...` Bearer token generated in `/settings`) to `https://www.dueforchette.it/api/mcp` (Streamable HTTP). Run the SQL migration `prisma/migrations/20261220_add_mcp_oauth_tokens.sql` in the Supabase SQL Editor before deploying.
+
 ## Local development
 
 ```bash
